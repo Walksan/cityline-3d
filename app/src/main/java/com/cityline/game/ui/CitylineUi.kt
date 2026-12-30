@@ -1,0 +1,1483 @@
+package com.cityline.game.ui
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.cityline.game.i18n.AppLanguage
+import com.cityline.game.i18n.GameStrings
+import com.cityline.game.i18n.LocalizedText
+import com.cityline.game.model.ActivePowerUpStatus
+import com.cityline.game.model.ActiveRandomEvent
+import com.cityline.game.model.CalloutKind
+import com.cityline.game.model.CameraMode
+import com.cityline.game.model.CityId
+import com.cityline.game.model.GamePhase
+import com.cityline.game.model.GameSettings
+import com.cityline.game.model.GraphicsQuality
+import com.cityline.game.model.HoverCraftModel
+import com.cityline.game.model.HudSnapshot
+import com.cityline.game.model.PlayerProfile
+import com.cityline.game.model.PowerUpType
+import com.cityline.game.model.RandomEventType
+import com.cityline.game.model.UpgradeId
+import com.cityline.game.puzzle.ActiveBorderPuzzle
+import com.cityline.game.puzzle.ActiveTransitGate
+import com.cityline.game.puzzle.BorderPuzzleType
+import com.cityline.game.puzzle.TransitGateKind
+import kotlin.math.roundToInt
+
+private val PaperCream = Color(0xFFFAF6EE)
+private val PaperSurface = Color(0xFFF0E9DC)
+private val InkNavy = Color(0xFF182638)
+private val InkMuted = Color(0xFF5D6D7E)
+private val SignalAmber = Color(0xFFFFB703)
+private val SignalAmberDark = Color(0xFFD49200)
+private val CoralAction = Color(0xFFE6513B)
+private val EmeraldOk = Color(0xFF1F9D68)
+private val EmeraldOkDark = Color(0xFF14724A)
+private val SkyShield = Color(0xFF0096C7)
+private val TransitBadgeBg = Color(0xE8162333)
+
+private enum class HomeSheet { NONE, HANGAR, MISSIONS, SETTINGS }
+
+@Composable
+fun CitylineUiLayer(
+    hud: HudSnapshot,
+    profile: PlayerProfile,
+    settings: GameSettings,
+    language: AppLanguage,
+    canClaimDailyGift: Boolean,
+    onStartRun: (CityId?) -> Unit,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onReturnToTitle: () -> Unit,
+    onBorderTap: (Int) -> Unit,
+    onAcceptRevive: () -> Unit,
+    onDeclineRevive: () -> Unit,
+    onPurchaseUpgrade: (UpgradeId) -> Unit,
+    onSelectOrBuyCraft: (HoverCraftModel) -> Unit,
+    onClaimDailyGift: () -> Unit,
+    onSettingsChanged: (GameSettings) -> Unit,
+    onLanguageSelected: (AppLanguage) -> Unit
+) {
+    val copy = GameStrings.of(language)
+    var openSheet by remember { mutableStateOf(HomeSheet.NONE) }
+    var chosenStartCity by remember { mutableStateOf<CityId?>(null) }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        // Active 3D gameplay HUD + projected HD 3D gantry signs
+        if (hud.phase == GamePhase.PLAYING || hud.phase == GamePhase.BORDER_PUZZLE) {
+            InGameHud(
+                hud = hud,
+                settings = settings,
+                copy = copy,
+                onPause = onPause
+            )
+        }
+
+        // Title screen over live 3D hover-craft gliding down the city avenue
+        AnimatedVisibility(
+            visible = hud.phase == GamePhase.TITLE,
+            enter = fadeIn(),
+            exit = fadeOut()
+        ) {
+            TitleScreenOverlay(
+                profile = profile,
+                copy = copy,
+                language = language,
+                canClaimDailyGift = canClaimDailyGift,
+                selectedStartCity = chosenStartCity,
+                onSelectStartCity = { city ->
+                    chosenStartCity = if (chosenStartCity == city) null else city
+                },
+                onStartRun = {
+                    openSheet = HomeSheet.NONE
+                    onStartRun(chosenStartCity)
+                },
+                onOpenHangar = { openSheet = HomeSheet.HANGAR },
+                onOpenMissions = { openSheet = HomeSheet.MISSIONS },
+                onOpenSettings = { openSheet = HomeSheet.SETTINGS },
+                onClaimDailyGift = onClaimDailyGift,
+                onLanguageSelected = onLanguageSelected
+            )
+        }
+
+        // City Border Checkpoint Puzzle
+        AnimatedVisibility(
+            visible = hud.phase == GamePhase.BORDER_PUZZLE && hud.activeBorderPuzzle != null,
+            enter = fadeIn(),
+            exit = fadeOut()
+        ) {
+            hud.activeBorderPuzzle?.let { puzzle ->
+                BorderPuzzleModal(puzzle = puzzle, copy = copy, onTapIndex = onBorderTap)
+            }
+        }
+
+        // Revive Offer
+        AnimatedVisibility(
+            visible = hud.phase == GamePhase.REVIVE_OFFER,
+            enter = fadeIn(),
+            exit = fadeOut()
+        ) {
+            ReviveModal(hud = hud, copy = copy, onAccept = onAcceptRevive, onDecline = onDeclineRevive)
+        }
+
+        // Pause Modal (with full quick Settings access!)
+        AnimatedVisibility(
+            visible = hud.phase == GamePhase.PAUSED,
+            enter = fadeIn(),
+            exit = fadeOut()
+        ) {
+            PauseModal(
+                copy = copy,
+                settings = settings,
+                language = language,
+                onResume = onResume,
+                onRetry = { onStartRun(chosenStartCity) },
+                onHome = onReturnToTitle,
+                onSettingsChanged = onSettingsChanged,
+                onLanguageSelected = onLanguageSelected
+            )
+        }
+
+        // Game Over Boarding-Pass Debrief
+        AnimatedVisibility(
+            visible = hud.phase == GamePhase.GAME_OVER,
+            enter = fadeIn(),
+            exit = fadeOut()
+        ) {
+            GameOverModal(
+                hud = hud,
+                copy = copy,
+                onRetry = { onStartRun(chosenStartCity) },
+                onOpenHangar = {
+                    onReturnToTitle()
+                    openSheet = HomeSheet.HANGAR
+                },
+                onHome = onReturnToTitle
+            )
+        }
+
+        // Home Modals: Hangar / Missions / Settings
+        if (hud.phase == GamePhase.TITLE) {
+            when (openSheet) {
+                HomeSheet.HANGAR -> HangarModal(
+                    profile = profile,
+                    copy = copy,
+                    onPurchaseUpgrade = onPurchaseUpgrade,
+                    onSelectOrBuyCraft = onSelectOrBuyCraft,
+                    onClose = { openSheet = HomeSheet.NONE }
+                )
+                HomeSheet.MISSIONS -> MissionsModal(
+                    profile = profile,
+                    language = language,
+                    copy = copy,
+                    onClose = { openSheet = HomeSheet.NONE }
+                )
+                HomeSheet.SETTINGS -> SettingsModal(
+                    copy = copy,
+                    settings = settings,
+                    language = language,
+                    onSettingsChanged = onSettingsChanged,
+                    onLanguageSelected = onLanguageSelected,
+                    onClose = { openSheet = HomeSheet.NONE }
+                )
+                HomeSheet.NONE -> Unit
+            }
+        }
+    }
+}
+
+@Composable
+private fun TitleScreenOverlay(
+    profile: PlayerProfile,
+    copy: LocalizedText,
+    language: AppLanguage,
+    canClaimDailyGift: Boolean,
+    selectedStartCity: CityId?,
+    onSelectStartCity: (CityId) -> Unit,
+    onStartRun: () -> Unit,
+    onOpenHangar: () -> Unit,
+    onOpenMissions: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onClaimDailyGift: () -> Unit,
+    onLanguageSelected: (AppLanguage) -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    0f to Color(0x68121D2D),
+                    0.44f to Color(0x12121D2D),
+                    1f to Color(0x9E121D2D)
+                )
+            )
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(horizontal = 18.dp, vertical = 14.dp)
+    ) {
+        // Top status bar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.TopCenter),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                CoinPill(amount = profile.walletCoins)
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(CoralAction)
+                        .padding(horizontal = 9.dp, vertical = 6.dp)
+                ) {
+                    Text("×${profile.baseMultiplier}", color = Color.White, fontWeight = FontWeight.Black, fontSize = 12.sp)
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                LanguagePills(selected = language, onSelect = onLanguageSelected)
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(PaperCream)
+                        .clickable(onClick = onOpenSettings)
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Text(copy.settings, color = InkNavy, fontWeight = FontWeight.Black, fontSize = 10.sp)
+                }
+            }
+        }
+
+        // Hero Transit Badge + Interactive City Selector Strip
+        Column(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 68.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Box(
+                modifier = Modifier
+                    .shadow(10.dp, RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(InkNavy)
+                    .border(2.5.dp, SignalAmber, RoundedCornerShape(16.dp))
+                    .padding(horizontal = 24.dp, vertical = 11.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "CITYLINE",
+                        style = TextStyle(fontWeight = FontWeight.Black, fontSize = 34.sp, letterSpacing = 4.sp, color = Color.White)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(SignalAmber)
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
+                        Text("3D", color = InkNavy, fontWeight = FontWeight.Black, fontSize = 12.sp)
+                    }
+                }
+            }
+            Spacer(Modifier.height(9.dp))
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(PaperCream.copy(alpha = 0.94f))
+                    .padding(horizontal = 12.dp, vertical = 4.dp)
+            ) {
+                Text(copy.subtitle, color = InkNavy, fontWeight = FontWeight.ExtraBold, fontSize = 10.sp, letterSpacing = 1.4.sp)
+            }
+            Spacer(Modifier.height(10.dp))
+
+            // Tappable city starting route pills (or leave unselected for random city launch!)
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(TransitBadgeBg)
+                    .padding(horizontal = 6.dp, vertical = 5.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                CityId.entries.forEach { city ->
+                    val picked = selectedStartCity == city
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (picked) SignalAmber else Color.Transparent)
+                            .clickable { onSelectStartCity(city) }
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = city.code,
+                            color = if (picked) InkNavy else Color.White.copy(alpha = 0.8f),
+                            fontWeight = FontWeight.Black,
+                            fontSize = 11.sp
+                        )
+                    }
+                }
+            }
+
+            // Daily Bonus Claim Button when available!
+            if (canClaimDailyGift) {
+                Spacer(Modifier.height(12.dp))
+                TactileButton(
+                    label = copy.dailyGift,
+                    bgColor = EmeraldOk,
+                    lipColor = EmeraldOkDark,
+                    textColor = Color.White,
+                    fontSize = 12,
+                    onClick = onClaimDailyGift,
+                    modifier = Modifier.height(40.dp).width(196.dp)
+                )
+            }
+        }
+
+        // Bottom Arcade Control Deck
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            if (profile.highScore > 0) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.CenterHorizontally)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(TransitBadgeBg)
+                        .padding(horizontal = 18.dp, vertical = 7.dp),
+                    horizontalArrangement = Arrangement.spacedBy(20.dp)
+                ) {
+                    SmallStatChip(copy.best, profile.highScore.toString())
+                    SmallStatChip(copy.distance, "${profile.bestDistanceMeters} m")
+                }
+            }
+
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                TactileButton(
+                    label = copy.shop,
+                    bgColor = PaperCream,
+                    lipColor = Color(0xFFC9BEA8),
+                    textColor = InkNavy,
+                    onClick = onOpenHangar,
+                    modifier = Modifier.weight(1f).height(48.dp)
+                )
+                TactileButton(
+                    label = "${copy.missions} (${profile.missions.count { it.completed }}/3)",
+                    bgColor = PaperCream,
+                    lipColor = Color(0xFFC9BEA8),
+                    textColor = InkNavy,
+                    onClick = onOpenMissions,
+                    modifier = Modifier.weight(1f).height(48.dp)
+                )
+            }
+
+            TactileButton(
+                label = copy.play,
+                bgColor = SignalAmber,
+                lipColor = SignalAmberDark,
+                textColor = InkNavy,
+                fontSize = 18,
+                onClick = onStartRun,
+                modifier = Modifier.fillMaxWidth().height(58.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun InGameHud(
+    hud: HudSnapshot,
+    settings: GameSettings,
+    copy: LocalizedText,
+    onPause: () -> Unit
+) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val pxW = constraints.maxWidth.toFloat()
+        val pxH = constraints.maxHeight.toFloat()
+
+        // Razor-sharp HD projected 3D Highway Gate Signboards locked onto the OpenGL gantry!
+        if (hud.phase == GamePhase.PLAYING && hud.projectedGateSigns.isNotEmpty()) {
+            hud.projectedGateSigns.forEach { sign ->
+                if (sign.normX in 0.04f..0.96f && sign.normY in 0.14f..0.82f) {
+                    val boxSizeDp = (46f * sign.scale).coerceIn(26f, 64f).dp
+                    val halfPx = (46f * sign.scale * 0.5f * (pxW / 390f))
+                    Box(
+                        modifier = Modifier
+                            .offset {
+                                IntOffset(
+                                    (sign.normX * pxW - halfPx).roundToInt(),
+                                    (sign.normY * pxH - halfPx).roundToInt()
+                                )
+                            }
+                            .size(boxSizeDp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(InkNavy.copy(alpha = 0.92f))
+                            .border(2.dp, SignalAmber, RoundedCornerShape(8.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (sign.symbol != null) {
+                            TransitSymbolIcon(
+                                symbol = sign.symbol,
+                                color = Color.White,
+                                modifier = Modifier.size(boxSizeDp * 0.62f),
+                                strokeWidthPx = 4f
+                            )
+                        } else {
+                            Text(
+                                text = sign.label,
+                                color = Color.White,
+                                fontWeight = FontWeight.Black,
+                                fontSize = (16f * sign.scale).coerceIn(11f, 24f).sp
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 14.dp, vertical = 10.dp)
+        ) {
+            // Top bar: Score, Multiplier, Coins, Shield, Pause
+            Row(
+                modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(TransitBadgeBg)
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = hud.score.toString().padStart(5, '0'),
+                            style = TextStyle(fontSize = 20.sp, fontWeight = FontWeight.Black, fontFeatureSettings = "tnum", color = Color.White)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(if (hud.effectiveMultiplier > hud.missionSetLevel) SkyShield else SignalAmber)
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Text("×${hud.effectiveMultiplier}", color = InkNavy, fontWeight = FontWeight.Black, fontSize = 11.sp)
+                        }
+                    }
+                    CoinPill(amount = hud.runCoins)
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (hud.shieldCount > 0) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(SkyShield)
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            PowerUpBadgeIcon(PowerUpType.SHIELD, Modifier.size(16.dp))
+                            Text(hud.shieldCount.toString(), color = Color.White, fontWeight = FontWeight.Black, fontSize = 12.sp)
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(PaperCream)
+                            .border(2.dp, InkNavy.copy(alpha = 0.25f), RoundedCornerShape(12.dp))
+                            .clickable(onClick = onPause),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Box(Modifier.width(4.dp).height(14.dp).clip(RoundedCornerShape(2.dp)).background(InkNavy))
+                            Box(Modifier.width(4.dp).height(14.dp).clip(RoundedCornerShape(2.dp)).background(InkNavy))
+                        }
+                    }
+                }
+            }
+
+            // Dynamic City Route Strip
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 60.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(TransitBadgeBg)
+                    .padding(horizontal = 12.dp, vertical = 5.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(copy.cityNames[hud.currentCity].orEmpty(), color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 10.sp)
+                    Box(Modifier.width(60.dp).height(5.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.2f))) {
+                        Box(Modifier.fillMaxWidth(hud.cityLegProgress).height(5.dp).clip(CircleShape).background(SignalAmber))
+                    }
+                    Text(copy.cityNames[hud.nextCity].orEmpty(), color = SignalAmber, fontWeight = FontWeight.Bold, fontSize = 10.sp)
+                }
+            }
+
+            // Active Random Street Event Banner (Storm / Cargo Drone / Rush Convoy / Blackout / Tailwind / Roadwork)
+            val activeEvent = hud.activeRandomEvent
+            if (activeEvent != null && hud.phase == GamePhase.PLAYING) {
+                RandomEventBanner(
+                    event = activeEvent,
+                    copy = copy,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 92.dp)
+                )
+            }
+
+            // Overhead Highway Split Gate Clue Board
+            val transitGate = hud.activeTransitGate
+            if (transitGate != null && hud.phase == GamePhase.PLAYING) {
+                TransitGateClueSign(
+                    gate = transitGate,
+                    copy = copy,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = if (activeEvent != null) 144.dp else 94.dp)
+                )
+            }
+
+            // Active Power-Up Timers on Left Edge
+            if (hud.activePowerUps.isNotEmpty() && hud.phase == GamePhase.PLAYING) {
+                Column(
+                    modifier = Modifier.align(Alignment.CenterStart).padding(bottom = 76.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    hud.activePowerUps.forEach { PowerUpTimerPill(it, copy) }
+                }
+            }
+
+            // Callout Banner
+            val cKind = hud.calloutKind
+            if (cKind != null && hud.phase == GamePhase.PLAYING) {
+                val text = when (cKind) {
+                    CalloutKind.POWERUP_PICKED -> {
+                        val pu = runCatching { PowerUpType.valueOf(hud.calloutValue) }.getOrNull()
+                        pu?.let { copy.powerUpShort[it] }.orEmpty()
+                    }
+                    CalloutKind.EVENT_STARTED -> {
+                        val ev = runCatching { RandomEventType.valueOf(hud.calloutValue) }.getOrNull()
+                        ev?.let { "${copy.eventNames[it]} · ${copy.eventBadges[it]}" }.orEmpty()
+                    }
+                    CalloutKind.CITY_ARRIVED -> {
+                        val city = CityId.entries.firstOrNull { it.code == hud.calloutValue }
+                        val cityName = city?.let { copy.cityNames[it] } ?: hud.calloutValue
+                        "${copy.callouts[cKind]} · $cityName"
+                    }
+                    else -> {
+                        val base = copy.callouts[cKind].orEmpty()
+                        if (hud.calloutValue.isNotEmpty()) "$base  ${hud.calloutValue}" else base
+                    }
+                }
+                if (text.isNotEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = if (transitGate != null || activeEvent != null) 196.dp else 102.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(SignalAmber)
+                            .padding(horizontal = 14.dp, vertical = 6.dp)
+                    ) {
+                        Text(text, color = InkNavy, fontWeight = FontWeight.Black, fontSize = 12.sp, letterSpacing = 0.8.sp)
+                    }
+                }
+            }
+
+            // Live Speedometer & FPS Telemetry Pill (toggled in Settings!)
+            if (settings.showTelemetry && hud.phase == GamePhase.PLAYING) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(bottom = 10.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(TransitBadgeBg.copy(alpha = 0.8f))
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "${hud.speedKmh} km/h",
+                        style = TextStyle(color = SignalAmber, fontWeight = FontWeight.Black, fontSize = 11.sp, fontFeatureSettings = "tnum")
+                    )
+                    Text(
+                        text = "${hud.fps} FPS",
+                        style = TextStyle(color = Color.White.copy(alpha = 0.85f), fontWeight = FontWeight.Bold, fontSize = 10.sp, fontFeatureSettings = "tnum")
+                    )
+                    Text(
+                        text = "C++20",
+                        style = TextStyle(color = Color(0xFF38BDF8), fontWeight = FontWeight.Black, fontSize = 9.sp)
+                    )
+                }
+            }
+
+            // First-run Gesture Helper Pill
+            val hintText = when {
+                hud.showSlideHint -> copy.slideHint
+                hud.showJumpHint -> copy.jumpHint
+                hud.showSteerHint -> copy.steerHint
+                else -> null
+            }
+            if (hintText != null && hud.phase == GamePhase.PLAYING) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 42.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(PaperCream.copy(alpha = 0.94f))
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                ) {
+                    Text(hintText, color = InkNavy, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RandomEventBanner(
+    event: ActiveRandomEvent,
+    copy: LocalizedText,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(CoralAction)
+            .padding(horizontal = 14.dp, vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = copy.eventNames[event.type].orEmpty(),
+                color = Color.White,
+                fontWeight = FontWeight.Black,
+                fontSize = 11.sp,
+                letterSpacing = 1.sp
+            )
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(InkNavy)
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            ) {
+                Text(
+                    text = copy.eventBadges[event.type].orEmpty(),
+                    color = SignalAmber,
+                    fontWeight = FontWeight.Black,
+                    fontSize = 9.sp
+                )
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        Box(Modifier.width(150.dp).height(4.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.3f))) {
+            Box(Modifier.fillMaxWidth(event.fraction).height(4.dp).clip(CircleShape).background(SignalAmber))
+        }
+    }
+}
+
+@Composable
+private fun PowerUpTimerPill(status: ActivePowerUpStatus, copy: LocalizedText) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(TransitBadgeBg)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        PowerUpBadgeIcon(status.type, Modifier.size(22.dp))
+        Column {
+            Text(copy.powerUpShort[status.type].orEmpty(), color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 9.sp)
+            Spacer(Modifier.height(3.dp))
+            Box(Modifier.width(52.dp).height(5.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.22f))) {
+                Box(Modifier.fillMaxWidth(status.fraction).height(5.dp).clip(CircleShape).background(SignalAmber))
+            }
+        }
+    }
+}
+
+@Composable
+private fun TransitGateClueSign(gate: ActiveTransitGate, copy: LocalizedText, modifier: Modifier = Modifier) {
+    val label = when (gate.kind) {
+        TransitGateKind.MATCH_SYMBOL -> copy.transitMatchSymbol
+        TransitGateKind.SOLVE_PLATFORM -> copy.transitSolvePlatform
+        TransitGateKind.PICK_HIGHEST -> copy.transitPickHighest
+        TransitGateKind.PICK_LOWEST -> copy.transitPickLowest
+    }
+    Column(
+        modifier = modifier
+            .shadow(6.dp, RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(14.dp))
+            .background(InkNavy)
+            .border(2.5.dp, SignalAmber, RoundedCornerShape(14.dp))
+            .padding(horizontal = 18.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(label, color = SignalAmber, fontWeight = FontWeight.ExtraBold, fontSize = 10.sp, letterSpacing = 1.1.sp)
+        Spacer(Modifier.height(4.dp))
+        if (gate.clueSymbol != null) {
+            TransitSymbolIcon(gate.clueSymbol, Color.White, Modifier.size(30.dp), strokeWidthPx = 4.6f)
+        } else {
+            Text(gate.clueExpression, color = Color.White, fontWeight = FontWeight.Black, fontSize = 22.sp)
+        }
+    }
+}
+
+@Composable
+private fun BorderPuzzleModal(puzzle: ActiveBorderPuzzle, copy: LocalizedText, onTapIndex: (Int) -> Unit) {
+    val nextCityName = copy.cityNames[puzzle.nextCity].orEmpty()
+    val headerBg = if (puzzle.errorFlashTimer > 0f) CoralAction else InkNavy
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0x99121B28))
+            .clickable(indication = null, interactionSource = remember { MutableInteractionSource() }, onClick = {})
+            .padding(horizontal = 20.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .shadow(14.dp, RoundedCornerShape(20.dp))
+                .clip(RoundedCornerShape(20.dp))
+                .background(PaperCream),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().background(headerBg).padding(horizontal = 18.dp, vertical = 14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text("${copy.nextStopLabel} · $nextCityName", color = SignalAmber, fontWeight = FontWeight.Black, fontSize = 12.sp, letterSpacing = 1.5.sp)
+                Spacer(Modifier.height(3.dp))
+                Text(copy.borderGateTitle, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                Spacer(Modifier.height(10.dp))
+                Box(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.2f))) {
+                    Box(Modifier.fillMaxWidth(puzzle.timeFraction).height(6.dp).clip(CircleShape).background(if (puzzle.timeFraction < 0.28f) CoralAction else SignalAmber))
+                }
+            }
+
+            Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                when (puzzle.type) {
+                    BorderPuzzleType.ROUTE_SWITCHES -> {
+                        Text(copy.switchPrompt, color = InkNavy, fontWeight = FontWeight.Bold, fontSize = 14.sp, textAlign = TextAlign.Center)
+                        Spacer(Modifier.height(18.dp))
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                            puzzle.switchRotations.forEachIndexed { idx, rot ->
+                                val aligned = rot == 0
+                                Box(
+                                    modifier = Modifier
+                                        .size(86.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(if (aligned) Color(0xFFD9F3E7) else PaperSurface)
+                                        .border(2.dp, if (aligned) EmeraldOk else Color(0xFFCBC1AF), RoundedCornerShape(16.dp))
+                                        .clickable { onTapIndex(idx) },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    RouteSwitchDialIcon(rot, aligned, Modifier.size(64.dp))
+                                }
+                            }
+                        }
+                    }
+                    BorderPuzzleType.FARE_BALANCE -> {
+                        Text(copy.farePrompt, color = InkMuted, fontWeight = FontWeight.Bold, fontSize = 13.sp, textAlign = TextAlign.Center)
+                        Spacer(Modifier.height(8.dp))
+                        Box(Modifier.clip(RoundedCornerShape(12.dp)).background(InkNavy).padding(horizontal = 24.dp, vertical = 8.dp)) {
+                            Text(puzzle.fareTarget.toString(), color = SignalAmber, fontWeight = FontWeight.Black, fontSize = 32.sp)
+                        }
+                        Spacer(Modifier.height(16.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            for (r in 0..1) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    for (c in 0..1) {
+                                        val idx = r * 2 + c
+                                        val selected = idx in puzzle.fareSelectedIndices
+                                        TactileButton(
+                                            label = puzzle.fareOptions[idx].toString(),
+                                            bgColor = if (selected) SignalAmber else PaperSurface,
+                                            lipColor = if (selected) SignalAmberDark else Color(0xFFC5BAA8),
+                                            textColor = InkNavy,
+                                            fontSize = 22,
+                                            onClick = { onTapIndex(idx) },
+                                            modifier = Modifier.size(width = 118.dp, height = 58.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    BorderPuzzleType.SIGNAL_CODE -> {
+                        Text(copy.signalPrompt, color = InkMuted, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        Spacer(Modifier.height(6.dp))
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (puzzle.isPreviewingSignal) SignalAmber else EmeraldOk)
+                                .padding(horizontal = 12.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = if (puzzle.isPreviewingSignal) copy.signalWatch else copy.signalTap,
+                                color = if (puzzle.isPreviewingSignal) InkNavy else Color.White,
+                                fontWeight = FontWeight.Black, fontSize = 11.sp
+                            )
+                        }
+                        Spacer(Modifier.height(14.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            for (r in 0..1) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    for (c in 0..1) {
+                                        val idx = r * 2 + c
+                                        val lit = puzzle.activePreviewTileIndex == idx
+                                        Box(
+                                            modifier = Modifier
+                                                .size(90.dp)
+                                                .clip(RoundedCornerShape(16.dp))
+                                                .background(if (lit) SignalAmber else InkNavy)
+                                                .border(2.dp, if (lit) Color.White else Color(0xFF2D425C), RoundedCornerShape(16.dp))
+                                                .clickable(enabled = !puzzle.isPreviewingSignal) { onTapIndex(idx) },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            TransitSymbolIcon(puzzle.signalSymbols[idx], if (lit) InkNavy else Color.White, Modifier.size(44.dp), 5f)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HangarModal(
+    profile: PlayerProfile,
+    copy: LocalizedText,
+    onPurchaseUpgrade: (UpgradeId) -> Unit,
+    onSelectOrBuyCraft: (HoverCraftModel) -> Unit,
+    onClose: () -> Unit
+) {
+    var tab by remember { mutableStateOf(1) } // Open directly on 3D Hover-Crafts tab!
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xA6121B28))
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 18.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .shadow(16.dp, RoundedCornerShape(22.dp))
+                .clip(RoundedCornerShape(22.dp))
+                .background(PaperCream)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().background(InkNavy).padding(horizontal = 18.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(copy.shop, color = Color.White, fontWeight = FontWeight.Black, fontSize = 18.sp, letterSpacing = 1.5.sp)
+                CoinPill(amount = profile.walletCoins)
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                TactileButton(
+                    label = copy.craftsTab,
+                    bgColor = if (tab == 1) SignalAmber else PaperSurface,
+                    lipColor = if (tab == 1) SignalAmberDark else Color(0xFFC5BAA8),
+                    textColor = InkNavy,
+                    onClick = { tab = 1 },
+                    modifier = Modifier.weight(1f).height(42.dp)
+                )
+                TactileButton(
+                    label = copy.upgradesTab,
+                    bgColor = if (tab == 0) SignalAmber else PaperSurface,
+                    lipColor = if (tab == 0) SignalAmberDark else Color(0xFFC5BAA8),
+                    textColor = InkNavy,
+                    onClick = { tab = 0 },
+                    modifier = Modifier.weight(1f).height(42.dp)
+                )
+            }
+
+            Column(modifier = Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (tab == 0) {
+                    UpgradeId.entries.forEach { upg ->
+                        val level = profile.upgrades[upg] ?: 1
+                        val maxed = level >= upg.maxLevel
+                        val cost = upg.costForNextLevel(level)
+                        val canBuy = !maxed && profile.walletCoins >= cost
+                        val iconType = when (upg) {
+                            UpgradeId.MAGNET -> PowerUpType.MAGNET
+                            UpgradeId.SPRING_BOOTS -> PowerUpType.SPRING_BOOTS
+                            UpgradeId.SCORE_2X -> PowerUpType.SCORE_2X
+                            UpgradeId.SHIELD -> PowerUpType.SHIELD
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(PaperSurface).padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            PowerUpBadgeIcon(iconType, Modifier.size(36.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(copy.upgradeNames[upg].orEmpty(), color = InkNavy, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
+                                Text(copy.upgradeDescs[upg].orEmpty(), color = InkMuted, fontSize = 11.sp, lineHeight = 14.sp)
+                                Spacer(Modifier.height(5.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    for (i in 1..upg.maxLevel) {
+                                        Box(Modifier.width(18.dp).height(5.dp).clip(CircleShape).background(if (i <= level) EmeraldOk else Color(0xFFCBC1AF)))
+                                    }
+                                }
+                            }
+                            TactileButton(
+                                label = if (maxed) copy.maxLevel else "$cost",
+                                bgColor = if (maxed) Color(0xFFCBD5E1) else if (canBuy) EmeraldOk else Color(0xFFC5BAA8),
+                                lipColor = if (maxed) Color(0xFF94A3B8) else if (canBuy) EmeraldOkDark else Color(0xFFA69B89),
+                                textColor = if (maxed) InkNavy else Color.White,
+                                fontSize = 12,
+                                enabled = canBuy,
+                                onClick = { onPurchaseUpgrade(upg) },
+                                modifier = Modifier.width(68.dp).height(40.dp)
+                            )
+                        }
+                    }
+                } else {
+                    val crafts = HoverCraftModel.entries
+                    for (r in 0..1) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            for (c in 0..1) {
+                                val craft = crafts[r * 2 + c]
+                                val owned = craft in profile.unlockedCrafts
+                                val active = profile.selectedCraft == craft
+                                val canBuy = !owned && profile.walletCoins >= craft.cost
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(PaperSurface)
+                                        .border(2.dp, if (active) SignalAmber else Color.Transparent, RoundedCornerShape(14.dp))
+                                        .padding(10.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    HoverCraftPreview(craft, Modifier.size(62.dp))
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(copy.craftNames[craft].orEmpty(), color = InkNavy, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp, textAlign = TextAlign.Center)
+                                    Text(copy.craftDescs[craft].orEmpty(), color = InkMuted, fontSize = 10.sp, textAlign = TextAlign.Center, lineHeight = 12.sp)
+                                    Spacer(Modifier.height(8.dp))
+                                    TactileButton(
+                                        label = when {
+                                            active -> copy.equipped
+                                            owned -> copy.equip
+                                            else -> "${craft.cost}"
+                                        },
+                                        bgColor = when {
+                                            active -> SignalAmber
+                                            owned -> InkNavy
+                                            canBuy -> EmeraldOk
+                                            else -> Color(0xFFC5BAA8)
+                                        },
+                                        lipColor = when {
+                                            active -> SignalAmberDark
+                                            owned -> Color(0xFF0E1722)
+                                            canBuy -> EmeraldOkDark
+                                            else -> Color(0xFFA69B89)
+                                        },
+                                        textColor = if (active) InkNavy else Color.White,
+                                        fontSize = 11,
+                                        enabled = owned || canBuy,
+                                        onClick = { onSelectOrBuyCraft(craft) },
+                                        modifier = Modifier.fillMaxWidth().height(36.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(14.dp))
+            TactileButton(
+                label = copy.close,
+                bgColor = InkNavy,
+                lipColor = Color(0xFF0D1622),
+                textColor = Color.White,
+                onClick = onClose,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp).height(46.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingsModal(
+    copy: LocalizedText,
+    settings: GameSettings,
+    language: AppLanguage,
+    onSettingsChanged: (GameSettings) -> Unit,
+    onLanguageSelected: (AppLanguage) -> Unit,
+    onClose: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xA6121B28))
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(horizontal = 18.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .shadow(16.dp, RoundedCornerShape(22.dp))
+                .clip(RoundedCornerShape(22.dp))
+                .background(PaperCream)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().background(InkNavy).padding(horizontal = 18.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(copy.settings, color = Color.White, fontWeight = FontWeight.Black, fontSize = 18.sp, letterSpacing = 1.5.sp)
+                LanguagePills(selected = language, onSelect = onLanguageSelected)
+            }
+
+            SettingsControlsBlock(
+                copy = copy,
+                settings = settings,
+                onSettingsChanged = onSettingsChanged,
+                modifier = Modifier.padding(16.dp)
+            )
+
+            TactileButton(
+                label = copy.close,
+                bgColor = InkNavy,
+                lipColor = Color(0xFF0D1622),
+                textColor = Color.White,
+                onClick = onClose,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp).height(48.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingsControlsBlock(
+    copy: LocalizedText,
+    settings: GameSettings,
+    onSettingsChanged: (GameSettings) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        // 3D Graphics Quality selector
+        Column(
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(PaperSurface).padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(copy.graphicsLabel, color = InkNavy, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                GraphicsQuality.entries.forEach { q ->
+                    val sel = settings.graphicsQuality == q
+                    TactileButton(
+                        label = copy.qualityNames[q].orEmpty(),
+                        bgColor = if (sel) SignalAmber else PaperCream,
+                        lipColor = if (sel) SignalAmberDark else Color(0xFFC5BAA8),
+                        textColor = InkNavy,
+                        fontSize = 11,
+                        onClick = { onSettingsChanged(settings.copy(graphicsQuality = q)) },
+                        modifier = Modifier.weight(1f).height(36.dp)
+                    )
+                }
+            }
+        }
+
+        // Camera View selector
+        Column(
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(PaperSurface).padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(copy.cameraLabel, color = InkNavy, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                CameraMode.entries.forEach { m ->
+                    val sel = settings.cameraMode == m
+                    TactileButton(
+                        label = copy.cameraNames[m].orEmpty(),
+                        bgColor = if (sel) SignalAmber else PaperCream,
+                        lipColor = if (sel) SignalAmberDark else Color(0xFFC5BAA8),
+                        textColor = InkNavy,
+                        fontSize = 11,
+                        onClick = { onSettingsChanged(settings.copy(cameraMode = m)) },
+                        modifier = Modifier.weight(1f).height(36.dp)
+                    )
+                }
+            }
+        }
+
+        // Steering Sensitivity Slider
+        Column(
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(PaperSurface).padding(horizontal = 12.dp, vertical = 8.dp)
+        ) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(copy.sensitivityLabel, color = InkNavy, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                Text("${String.format("%.1f", settings.steeringSensitivity)}×", color = CoralAction, fontWeight = FontWeight.Black, fontSize = 12.sp)
+            }
+            Slider(
+                value = settings.steeringSensitivity,
+                onValueChange = { v -> onSettingsChanged(settings.copy(steeringSensitivity = v)) },
+                valueRange = 0.6f..1.8f,
+                colors = SliderDefaults.colors(thumbColor = InkNavy, activeTrackColor = SignalAmber)
+            )
+        }
+
+        SettingToggleRow(copy.telemetryLabel, if (settings.showTelemetry) copy.on else copy.off, settings.showTelemetry) {
+            onSettingsChanged(settings.copy(showTelemetry = !settings.showTelemetry))
+        }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.weight(1f)) {
+                SettingToggleRow(copy.sound, if (settings.soundEnabled) copy.on else copy.off, settings.soundEnabled) {
+                    onSettingsChanged(settings.copy(soundEnabled = !settings.soundEnabled))
+                }
+            }
+            Box(Modifier.weight(1f)) {
+                SettingToggleRow(copy.haptics, if (settings.hapticsEnabled) copy.on else copy.off, settings.hapticsEnabled) {
+                    onSettingsChanged(settings.copy(hapticsEnabled = !settings.hapticsEnabled))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PauseModal(
+    copy: LocalizedText,
+    settings: GameSettings,
+    language: AppLanguage,
+    onResume: () -> Unit,
+    onRetry: () -> Unit,
+    onHome: () -> Unit,
+    onSettingsChanged: (GameSettings) -> Unit,
+    onLanguageSelected: (AppLanguage) -> Unit
+) {
+    Box(
+        modifier = Modifier.fillMaxSize().background(Color(0xA6121B28)).padding(horizontal = 20.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().shadow(16.dp, RoundedCornerShape(22.dp)).clip(RoundedCornerShape(22.dp)).background(PaperCream)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().background(InkNavy).padding(horizontal = 18.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(copy.paused, color = Color.White, fontWeight = FontWeight.Black, fontSize = 18.sp)
+                LanguagePills(selected = language, onSelect = onLanguageSelected)
+            }
+
+            SettingsControlsBlock(copy, settings, onSettingsChanged, Modifier.padding(14.dp))
+
+            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                TactileButton(
+                    label = copy.resume,
+                    bgColor = SignalAmber,
+                    lipColor = SignalAmberDark,
+                    textColor = InkNavy,
+                    fontSize = 16,
+                    onClick = onResume,
+                    modifier = Modifier.fillMaxWidth().height(50.dp)
+                )
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    TactileButton(copy.retry, PaperSurface, Color(0xFFC5BAA8), InkNavy, onRetry, Modifier.weight(1f).height(44.dp))
+                    TactileButton(copy.home, PaperSurface, Color(0xFFC5BAA8), InkNavy, onHome, Modifier.weight(1f).height(44.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReviveModal(hud: HudSnapshot, copy: LocalizedText, onAccept: () -> Unit, onDecline: () -> Unit) {
+    Box(
+        modifier = Modifier.fillMaxSize().background(Color(0xA6121B28)).padding(horizontal = 24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().shadow(14.dp, RoundedCornerShape(20.dp)).clip(RoundedCornerShape(20.dp)).background(PaperCream).padding(22.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(copy.reviveTitle, color = InkNavy, fontWeight = FontWeight.Black, fontSize = 24.sp)
+            Spacer(Modifier.height(10.dp))
+            Box(Modifier.fillMaxWidth().height(8.dp).clip(CircleShape).background(PaperSurface)) {
+                Box(Modifier.fillMaxWidth((hud.reviveCountdownSec / 5f).coerceIn(0f, 1f)).height(8.dp).clip(CircleShape).background(CoralAction))
+            }
+            Spacer(Modifier.height(18.dp))
+            TactileButton(
+                label = "${copy.reviveAction}  ·  ${hud.reviveCostCoins}",
+                bgColor = if (hud.canAffordRevive) EmeraldOk else Color(0xFFBDC3C7),
+                lipColor = if (hud.canAffordRevive) EmeraldOkDark else Color(0xFF95A5A6),
+                textColor = Color.White,
+                fontSize = 16,
+                enabled = hud.canAffordRevive,
+                onClick = onAccept,
+                modifier = Modifier.fillMaxWidth().height(54.dp)
+            )
+            Spacer(Modifier.height(10.dp))
+            TactileButton(copy.reviveSkip, PaperSurface, Color(0xFFC9BEA8), InkNavy, onDecline, Modifier.fillMaxWidth().height(46.dp))
+        }
+    }
+}
+
+@Composable
+private fun MissionsModal(profile: PlayerProfile, language: AppLanguage, copy: LocalizedText, onClose: () -> Unit) {
+    Box(
+        modifier = Modifier.fillMaxSize().background(Color(0xA6121B28)).padding(horizontal = 20.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(modifier = Modifier.fillMaxWidth().shadow(16.dp, RoundedCornerShape(22.dp)).clip(RoundedCornerShape(22.dp)).background(PaperCream)) {
+            Row(
+                modifier = Modifier.fillMaxWidth().background(InkNavy).padding(horizontal = 18.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("${copy.missionSetTitle} #${profile.missionSetLevel}", color = Color.White, fontWeight = FontWeight.Black, fontSize = 17.sp)
+                Box(Modifier.clip(RoundedCornerShape(8.dp)).background(SignalAmber).padding(horizontal = 10.dp, vertical = 4.dp)) {
+                    Text("×${profile.baseMultiplier}", color = InkNavy, fontWeight = FontWeight.Black, fontSize = 13.sp)
+                }
+            }
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(copy.missionRewardHint, color = InkMuted, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                profile.missions.forEach { m ->
+                    Column(
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                            .background(if (m.completed) Color(0xFFD9F3E7) else PaperSurface)
+                            .padding(horizontal = 14.dp, vertical = 12.dp)
+                    ) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(GameStrings.formatMission(language, m), color = InkNavy, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Text("${m.progress}/${m.target}", color = if (m.completed) EmeraldOk else InkMuted, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Box(Modifier.fillMaxWidth().height(7.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.08f))) {
+                            Box(Modifier.fillMaxWidth(m.fraction).height(7.dp).clip(CircleShape).background(if (m.completed) EmeraldOk else SignalAmber))
+                        }
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                TactileButton(copy.close, InkNavy, Color(0xFF0D1622), Color.White, onClose, Modifier.fillMaxWidth().height(48.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun GameOverModal(hud: HudSnapshot, copy: LocalizedText, onRetry: () -> Unit, onOpenHangar: () -> Unit, onHome: () -> Unit) {
+    Box(
+        modifier = Modifier.fillMaxSize().background(Color(0xA6121B28)).padding(horizontal = 22.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().shadow(16.dp, RoundedCornerShape(22.dp)).clip(RoundedCornerShape(22.dp)).background(PaperCream),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().background(InkNavy).padding(vertical = 18.dp, horizontal = 20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                if (hud.isNewRecord) {
+                    Box(Modifier.clip(RoundedCornerShape(8.dp)).background(SignalAmber).padding(horizontal = 10.dp, vertical = 3.dp)) {
+                        Text(copy.newRecord, color = InkNavy, fontWeight = FontWeight.Black, fontSize = 11.sp)
+                    }
+                    Spacer(Modifier.height(6.dp))
+                }
+                Text(copy.runOver, color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp, letterSpacing = 1.6.sp)
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = hud.score.toString(),
+                    style = TextStyle(color = SignalAmber, fontWeight = FontWeight.Black, fontSize = 44.sp, fontFeatureSettings = "tnum")
+                )
+            }
+            Column(modifier = Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(PaperSurface).padding(vertical = 14.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly
+                ) {
+                    SummaryStat(copy.coins, "+${hud.runCoins}")
+                    SummaryStat(copy.distance, "${hud.distanceMeters} m")
+                    SummaryStat(copy.citiesLabel, "${hud.citiesVisitedThisRun}")
+                    SummaryStat(copy.gates, "${hud.puzzlesSolved}")
+                }
+                Spacer(Modifier.height(20.dp))
+                TactileButton(copy.retry, SignalAmber, SignalAmberDark, InkNavy, onRetry, Modifier.fillMaxWidth().height(54.dp), fontSize = 16)
+                Spacer(Modifier.height(10.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    TactileButton(copy.shop, PaperSurface, Color(0xFFC5BAA8), InkNavy, onOpenHangar, Modifier.weight(1f).height(46.dp))
+                    TactileButton(copy.home, PaperSurface, Color(0xFFC5BAA8), InkNavy, onHome, Modifier.weight(1f).height(46.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CoinPill(amount: Int) {
+    Row(
+        modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(TransitBadgeBg).padding(horizontal = 10.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        CoinIcon(Modifier.size(16.dp))
+        Text(amount.toString(), style = TextStyle(color = SignalAmber, fontWeight = FontWeight.Black, fontSize = 13.sp, fontFeatureSettings = "tnum"))
+    }
+}
+
+@Composable
+private fun LanguagePills(selected: AppLanguage, onSelect: (AppLanguage) -> Unit) {
+    Row(
+        modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(TransitBadgeBg).padding(2.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        AppLanguage.entries.forEach { lang ->
+            val active = lang == selected
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (active) SignalAmber else Color.Transparent)
+                    .clickable { onSelect(lang) }
+                    .padding(horizontal = 7.dp, vertical = 5.dp)
+            ) {
+                Text(lang.badge, color = if (active) InkNavy else Color.White.copy(alpha = 0.78f), fontWeight = FontWeight.ExtraBold, fontSize = 10.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SmallStatChip(label: String, value: String) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(value, color = Color.White, fontWeight = FontWeight.Black, fontSize = 14.sp)
+        Text(label, color = Color(0xFFA9B7C6), fontWeight = FontWeight.Bold, fontSize = 9.sp)
+    }
+}
+
+@Composable
+private fun SummaryStat(label: String, value: String) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(value, color = InkNavy, fontWeight = FontWeight.Black, fontSize = 17.sp)
+        Spacer(Modifier.height(2.dp))
+        Text(label, color = InkMuted, fontWeight = FontWeight.Bold, fontSize = 9.sp)
+    }
+}
+
+@Composable
+private fun SettingToggleRow(label: String, value: String, active: Boolean, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(PaperSurface)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, color = InkNavy, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .background(if (active) EmeraldOk else Color(0xFF9AA7B5))
+                .padding(horizontal = 8.dp, vertical = 3.dp)
+        ) {
+            Text(value, color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 10.sp)
+        }
+    }
+}
+
+@Composable
+private fun TactileButton(
+    label: String,
+    bgColor: Color,
+    lipColor: Color,
+    textColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    fontSize: Int = 13,
+    enabled: Boolean = true
+) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(lipColor)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(bottom = 4.dp)
+    ) {
+        Box(
+            modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(12.dp)).background(bgColor),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(label, color = textColor, fontWeight = FontWeight.Black, fontSize = fontSize.sp, letterSpacing = 0.7.sp, textAlign = TextAlign.Center)
+        }
+    }
+}

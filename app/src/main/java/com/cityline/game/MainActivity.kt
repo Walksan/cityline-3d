@@ -1,0 +1,206 @@
+package com.cityline.game
+
+import android.content.Context
+import android.os.Build
+import android.os.Bundle
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import com.cityline.game.audio.SoundEngine
+import com.cityline.game.engine.GameEngine
+import com.cityline.game.i18n.AppLanguage
+import com.cityline.game.model.GameEvent
+import com.cityline.game.model.GamePhase
+import com.cityline.game.model.GameSettings
+import com.cityline.game.model.HudSnapshot
+import com.cityline.game.model.PlayerProfile
+import com.cityline.game.storage.GameStorage
+import com.cityline.game.ui.City3DGLSurfaceView
+import com.cityline.game.ui.CitylineUiLayer
+
+class MainActivity : ComponentActivity() {
+
+    private lateinit var storage: GameStorage
+    private lateinit var engine: GameEngine
+    private lateinit var soundEngine: SoundEngine
+    private var glView: City3DGLSurfaceView? = null
+
+    private var hudState by mutableStateOf(HudSnapshot())
+    private var profileState by mutableStateOf(PlayerProfile())
+    private var settingsState by mutableStateOf(GameSettings())
+    private var languageState by mutableStateOf(AppLanguage.TR)
+
+    private fun currentEpochDay(): Long = System.currentTimeMillis() / 86_400_000L
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        configureImmersiveBars()
+
+        storage = GameStorage(applicationContext)
+        languageState = storage.language
+        settingsState = storage.loadSettings()
+        profileState = storage.loadProfile()
+
+        soundEngine = SoundEngine().apply { enabled = settingsState.soundEnabled }
+        engine = GameEngine().apply {
+            loadProfile(profileState)
+            applySettings(settingsState)
+            onProfileChanged = { updated ->
+                runOnUiThread { profileState = updated }
+                storage.saveProfile(updated)
+            }
+            onEvent = { event -> handleGameEvent(event) }
+        }
+        hudState = engine.buildHudSnapshot()
+
+        setContent {
+            Box(modifier = Modifier.fillMaxSize()) {
+                AndroidView(
+                    modifier = Modifier.fillMaxSize(),
+                    factory = { ctx ->
+                        City3DGLSurfaceView(
+                            context = ctx,
+                            engine = engine,
+                            onHudUpdated = { snap -> hudState = snap }
+                        ).also { view -> glView = view }
+                    }
+                )
+
+                CitylineUiLayer(
+                    hud = hudState,
+                    profile = profileState,
+                    settings = settingsState,
+                    language = languageState,
+                    canClaimDailyGift = currentEpochDay() > profileState.lastDailyGiftDay,
+                    onStartRun = { startCity ->
+                        glView?.runOnEngine { engine.startNewRun(startCity) }
+                    },
+                    onPause = {
+                        glView?.runOnEngine { engine.pause() }
+                    },
+                    onResume = {
+                        glView?.runOnEngine { engine.resume() }
+                    },
+                    onReturnToTitle = {
+                        glView?.runOnEngine { engine.returnToTitle() }
+                    },
+                    onBorderTap = { idx ->
+                        glView?.runOnEngine { engine.onBorderPuzzleTap(idx) }
+                    },
+                    onAcceptRevive = {
+                        glView?.runOnEngine { engine.acceptRevive() }
+                    },
+                    onDeclineRevive = {
+                        glView?.runOnEngine { engine.declineRevive() }
+                    },
+                    onPurchaseUpgrade = { upg ->
+                        glView?.runOnEngine {
+                            if (engine.purchaseUpgrade(upg)) {
+                                soundEngine.play(GameEvent.POWERUP_COLLECTED)
+                                if (settingsState.hapticsEnabled) vibrate(18L, 110)
+                            }
+                        }
+                    },
+                    onSelectOrBuyCraft = { craft ->
+                        glView?.runOnEngine {
+                            if (engine.selectOrPurchaseCraft(craft)) {
+                                soundEngine.play(GameEvent.PUZZLE_TAP)
+                                if (settingsState.hapticsEnabled) vibrate(14L, 90)
+                            }
+                        }
+                    },
+                    onClaimDailyGift = {
+                        val today = currentEpochDay()
+                        glView?.runOnEngine {
+                            if (engine.claimDailyGift(today)) {
+                                soundEngine.play(GameEvent.POWERUP_COLLECTED)
+                                if (settingsState.hapticsEnabled) vibrate(24L, 130)
+                            }
+                        }
+                    },
+                    onSettingsChanged = { updated ->
+                        settingsState = updated
+                        storage.saveSettings(updated)
+                        soundEngine.enabled = updated.soundEnabled
+                        glView?.runOnEngine { engine.applySettings(updated) }
+                    },
+                    onLanguageSelected = { lang ->
+                        languageState = lang
+                        storage.language = lang
+                    }
+                )
+            }
+        }
+    }
+
+    private fun handleGameEvent(event: GameEvent) {
+        soundEngine.play(event)
+        if (settingsState.hapticsEnabled) {
+            when (event) {
+                GameEvent.JUMP, GameEvent.SLIDE, GameEvent.PUZZLE_TAP -> vibrate(12L, 65)
+                GameEvent.CLOSE_CALL, GameEvent.POWERUP_COLLECTED, GameEvent.RANDOM_EVENT_START -> vibrate(18L, 110)
+                GameEvent.PUZZLE_SUCCESS, GameEvent.CITY_TRANSITION,
+                GameEvent.MISSION_SET_COMPLETE, GameEvent.RANDOM_EVENT_CLEAR -> vibrate(28L, 150)
+                GameEvent.SHIELD_BREAK, GameEvent.PUZZLE_FAIL, GameEvent.CRASH_OFFER_REVIVE -> vibrate(48L, 210)
+                GameEvent.GAME_OVER -> vibrate(75L, 240)
+                else -> Unit
+            }
+        }
+    }
+
+    private fun vibrate(durationMs: Long, amplitude: Int) {
+        runCatching {
+            val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val vm = getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
+                vm.defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+            }
+            if (vibrator.hasVibrator()) {
+                vibrator.vibrate(VibrationEffect.createOneShot(durationMs, amplitude))
+            }
+        }
+    }
+
+    private fun configureImmersiveBars() {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        val controller = WindowInsetsControllerCompat(window, window.decorView)
+        controller.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.hide(WindowInsetsCompat.Type.navigationBars())
+    }
+
+    override fun onResume() {
+        super.onResume()
+        glView?.onResume()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        if (engine.phase == GamePhase.PLAYING) {
+            glView?.runOnEngine { engine.pause() }
+        }
+        glView?.onPause()
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        glView?.releaseGl()
+        soundEngine.release()
+    }
+}

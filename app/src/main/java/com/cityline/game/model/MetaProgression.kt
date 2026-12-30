@@ -1,0 +1,174 @@
+package com.cityline.game.model
+
+enum class PowerUpType {
+    MAGNET,       // Pulls nearby coins across all lanes
+    SPRING_BOOTS, // High-thrust hover-jump boosters
+    SCORE_2X,     // Doubles score accumulation
+    SHIELD,       // Protects against one collision
+    TURBO         // High-speed invincible overdrive smashing traffic
+}
+
+enum class UpgradeId(val maxLevel: Int = 5) {
+    MAGNET,
+    SPRING_BOOTS,
+    SCORE_2X,
+    SHIELD;
+
+    fun costForNextLevel(currentLevel: Int): Int {
+        return when (currentLevel) {
+            1 -> 60
+            2 -> 130
+            3 -> 240
+            4 -> 400
+            else -> 0
+        }
+    }
+
+    fun durationSeconds(level: Int): Float {
+        val lvl = level.coerceIn(1, maxLevel)
+        return when (this) {
+            MAGNET -> 7.5f + (lvl - 1) * 2.2f
+            SPRING_BOOTS -> 7.5f + (lvl - 1) * 2.2f
+            SCORE_2X -> 8.0f + (lvl - 1) * 2.4f
+            SHIELD -> 10.0f + (lvl - 1) * 2.5f
+        }
+    }
+}
+
+/**
+ * Four sculpted 3D autonomous Hover-Craft chassis replacing the human runner.
+ * Each craft has a distinct 3D wing/fuselage geometry (chassisStyle 0..3) and metallic finish.
+ */
+enum class HoverCraftModel(
+    val id: String,
+    val chassisStyle: Int,
+    val cost: Int,
+    val hullColor: Int,
+    val wingColor: Int,
+    val canopyColor: Int,
+    val thrusterColor: Int
+) {
+    VORTEX(
+        id = "vortex",
+        chassisStyle = 0, // Swept Aero Coupe
+        cost = 0,
+        hullColor = 0xFFF4F6FA.toInt(),
+        wingColor = 0xFFE6513B.toInt(),
+        canopyColor = 0xFF1D3557.toInt(),
+        thrusterColor = 0xFF38BDF8.toInt()
+    ),
+    VALKYRIE(
+        id = "valkyrie",
+        chassisStyle = 1, // Forward-Swept Interceptor
+        cost = 150,
+        hullColor = 0xFF1E3A5F.toInt(),
+        wingColor = 0xFFFFB703.toInt(),
+        canopyColor = 0xFF90E0EF.toInt(),
+        thrusterColor = 0xFFFF9F1C.toInt()
+    ),
+    PHANTOM(
+        id = "phantom",
+        chassisStyle = 2, // Stealth Delta Wing
+        cost = 350,
+        hullColor = 0xFF232B38.toInt(),
+        wingColor = 0xFF2EC4B6.toInt(),
+        canopyColor = 0xFF0F172A.toInt(),
+        thrusterColor = 0xFF2EC4B6.toInt()
+    ),
+    SOLARIS(
+        id = "solaris",
+        chassisStyle = 3, // Twin-Boom Apex Prototype
+        cost = 600,
+        hullColor = 0xFFFFB703.toInt(),
+        wingColor = 0xFF182638.toInt(),
+        canopyColor = 0xFFE63946.toInt(),
+        thrusterColor = 0xFFFFF3B0.toInt()
+    );
+
+    companion object {
+        fun fromId(id: String?): HoverCraftModel =
+            entries.firstOrNull { it.id == id } ?: VORTEX
+    }
+}
+
+enum class GraphicsQuality {
+    LOW,
+    MEDIUM,
+    HIGH
+}
+
+enum class CameraMode {
+    DYNAMIC, // Adaptive FOV surge + dynamic banking
+    CLOSE,   // Intimate low chase camera
+    WIDE     // Elevated panoramic city view
+}
+
+data class GameSettings(
+    val graphicsQuality: GraphicsQuality = GraphicsQuality.HIGH,
+    val cameraMode: CameraMode = CameraMode.DYNAMIC,
+    val steeringSensitivity: Float = 1.0f, // 0.6f .. 1.8f
+    val showTelemetry: Boolean = true,     // Live km/h + FPS pill
+    val soundEnabled: Boolean = true,
+    val hapticsEnabled: Boolean = true
+)
+
+enum class MissionKind {
+    COLLECT_COINS,
+    RUN_DISTANCE,
+    SLIDE_UNDER,
+    JUMP_COUNT,
+    SOLVE_GATES,
+    CLOSE_CALLS,
+    SURVIVE_EVENTS
+}
+
+data class MissionItem(
+    val kind: MissionKind,
+    val target: Int,
+    val progress: Int
+) {
+    val completed: Boolean get() = progress >= target
+    val fraction: Float get() = (progress.toFloat() / target.coerceAtLeast(1)).coerceIn(0f, 1f)
+}
+
+object MissionFactory {
+    const val SET_REWARD_COINS = 120
+    const val DAILY_GIFT_COINS = 100
+
+    fun createSet(setLevel: Int): List<MissionItem> {
+        val s = setLevel.coerceAtLeast(1)
+        return when ((s - 1) % 3) {
+            0 -> listOf(
+                MissionItem(MissionKind.COLLECT_COINS, 45 + (s - 1) * 25, 0),
+                MissionItem(MissionKind.RUN_DISTANCE, 350 + (s - 1) * 180, 0),
+                MissionItem(MissionKind.SLIDE_UNDER, 4 + (s - 1) * 2, 0)
+            )
+            1 -> listOf(
+                MissionItem(MissionKind.JUMP_COUNT, 7 + (s - 1) * 3, 0),
+                MissionItem(MissionKind.SOLVE_GATES, 2 + (s - 1) / 2, 0),
+                MissionItem(MissionKind.SURVIVE_EVENTS, 1 + (s - 1) / 2, 0)
+            )
+            else -> listOf(
+                MissionItem(MissionKind.COLLECT_COINS, 65 + (s - 1) * 30, 0),
+                MissionItem(MissionKind.CLOSE_CALLS, 3 + (s - 1) * 2, 0),
+                MissionItem(MissionKind.RUN_DISTANCE, 480 + (s - 1) * 200, 0)
+            )
+        }
+    }
+}
+
+data class PlayerProfile(
+    val highScore: Int = 0,
+    val bestDistanceMeters: Int = 0,
+    val walletCoins: Int = 0,
+    val totalPuzzlesSolved: Int = 0,
+    val unlockedCitiesCount: Int = 1,
+    val missionSetLevel: Int = 1,
+    val missions: List<MissionItem> = MissionFactory.createSet(1),
+    val upgrades: Map<UpgradeId, Int> = UpgradeId.entries.associateWith { 1 },
+    val unlockedCrafts: Set<HoverCraftModel> = setOf(HoverCraftModel.VORTEX),
+    val selectedCraft: HoverCraftModel = HoverCraftModel.VORTEX,
+    val lastDailyGiftDay: Long = 0L
+) {
+    val baseMultiplier: Int get() = missionSetLevel.coerceAtLeast(1)
+}

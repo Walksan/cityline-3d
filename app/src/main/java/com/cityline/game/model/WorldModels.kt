@@ -1,0 +1,267 @@
+package com.cityline.game.model
+
+import com.cityline.game.puzzle.ActiveBorderPuzzle
+import com.cityline.game.puzzle.ActiveTransitGate
+import com.cityline.game.puzzle.TransitSymbol
+
+enum class GamePhase {
+    TITLE,
+    PLAYING,
+    BORDER_PUZZLE,
+    REVIVE_OFFER,
+    PAUSED,
+    GAME_OVER
+}
+
+enum class ObstacleKind {
+    CITY_VAN,       // 3D delivery van / taxi / city bus
+    LOW_BARRICADE,  // Striped roadwork barricade -> Hover-Jump over
+    OVERHEAD_SIGN,  // High transit gantry -> Swipe down to Aero-Skim under!
+    MOVING_TRAM     // Weaving city shuttle / tram
+}
+
+enum class RandomEventType {
+    RAIN_STORM,        // 3D rain streaks, glossy wet asphalt, subtle crosswind, +50% score
+    RUSH_CONVOY,       // Rapid shuttle wave with dense golden coin lanes
+    TREASURE_DRONE,    // Flying golden cargo drone dropping bonus coins ahead!
+    TAILWIND_SURGE,    // Golden wind tunnel: boosted speed & low-gravity soaring jumps
+    ROADWORK_GAUNTLET, // Fast jump/skim construction rhythm + bonus Shield on clear
+    CITY_BLACKOUT      // Dramatic night blackout, bright headlights & lit skyscrapers, 2× coins!
+}
+
+data class ActiveRandomEvent(
+    val type: RandomEventType,
+    val remainingSec: Float,
+    val totalSec: Float,
+    val windDirection: Float = 0f
+) {
+    val fraction: Float get() = (remainingSec / totalSec.coerceAtLeast(0.1f)).coerceIn(0f, 1f)
+}
+
+data class TreasureDrone(
+    var active: Boolean = false,
+    var x: Float = 0f,
+    var y: Float = 1.65f,
+    var z: Float = 15f,
+    var dropTimer: Float = 0f
+)
+
+data class Obstacle(
+    val id: Long,
+    val kind: ObstacleKind,
+    var x: Float,
+    var y: Float = 0f,
+    var z: Float,
+    val halfWidth: Float,
+    val height: Float,
+    val bottomClearance: Float = 0f,
+    val depth: Float,
+    val colorVariant: Int = 0,
+    val baseX: Float = x,
+    val oscAmp: Float = 0f,
+    val oscSpeed: Float = 0f,
+    val oscPhase: Float = 0f,
+    var grazed: Boolean = false,
+    var slidUnderCounted: Boolean = false,
+    var shattered: Boolean = false
+)
+
+data class Coin(
+    val id: Long,
+    var x: Float,
+    var y: Float,
+    var z: Float,
+    var collected: Boolean = false,
+    val phase: Float = 0f,
+    val value: Int = 1
+)
+
+data class PowerUpPickup(
+    val id: Long,
+    val type: PowerUpType,
+    var x: Float,
+    var y: Float,
+    var z: Float,
+    var collected: Boolean = false,
+    val phase: Float = 0f
+)
+
+data class BorderGate(
+    val id: Long,
+    val nextCity: CityId,
+    var z: Float,
+    var triggered: Boolean = false,
+    var opened: Boolean = false,
+    var openProgress: Float = 0f
+)
+
+data class StreetBuilding(
+    var x: Float,
+    var z: Float,
+    val width: Float,
+    val height: Float,
+    val depth: Float,
+    val wallVariant: Int,
+    val hasAwning: Boolean,
+    val windowCols: Int,
+    val windowRows: Int,
+    val hasSignboard: Boolean
+)
+
+data class StreetProp(
+    var x: Float,
+    var z: Float,
+    val isTree: Boolean
+)
+
+enum class ParticleShape {
+    COIN_SPARK,
+    DEBRIS,
+    DUST,
+    CONFETTI,
+    THRUSTER
+}
+
+data class Particle(
+    var x: Float,
+    var y: Float,
+    var z: Float,
+    var vx: Float,
+    var vy: Float,
+    var vz: Float,
+    var size: Float,
+    var color: Int,
+    var life: Float,
+    val maxLife: Float,
+    val shape: ParticleShape = ParticleShape.COIN_SPARK
+)
+
+data class TrailPoint(
+    val x: Float,
+    val y: Float,
+    val z: Float,
+    val age: Float
+)
+
+enum class CalloutKind {
+    CLOSE_CALL,
+    GATE_CLEARED,
+    GATE_MISSED,
+    SHIELD_SAVED,
+    MISSION_COMPLETE,
+    CITY_ARRIVED,
+    POWERUP_PICKED,
+    EVENT_STARTED,
+    EVENT_CLEARED
+}
+
+data class WorldCallout(
+    val kind: CalloutKind,
+    val valueText: String,
+    var age: Float = 0f,
+    val duration: Float = 1.6f
+)
+
+data class ActivePowerUpStatus(
+    val type: PowerUpType,
+    val remainingSec: Float,
+    val maxSec: Float
+) {
+    val fraction: Float get() = (remainingSec / maxSec.coerceAtLeast(0.1f)).coerceIn(0f, 1f)
+}
+
+/**
+ * Screen-space projection of an approaching 3D highway gate signboard,
+ * enabling crisp HD typography & vector pictograms over the 3D OpenGL gantry!
+ */
+data class ProjectedGateSign(
+    val normX: Float, // 0..1 viewport X
+    val normY: Float, // 0..1 viewport Y
+    val scale: Float, // relative size
+    val label: String,
+    val symbol: TransitSymbol?
+)
+
+data class PlayerState(
+    var x: Float = 0f,
+    var targetX: Float = 0f,
+    var vx: Float = 0f,
+    var y: Float = 0f,
+    var vy: Float = 0f,
+    var isGrounded: Boolean = true,
+    var slideTimer: Float = 0f, // Aero-Skim low crouch mode
+    var bankAngle: Float = 0f,
+    var pitchAngle: Float = 0f,
+    var shieldCount: Int = 0,
+    var invulnerableTimer: Float = 0f,
+    var hoverPhase: Float = 0f,
+    var magnetTimer: Float = 0f,
+    var magnetMax: Float = 8f,
+    var bootsTimer: Float = 0f,
+    var bootsMax: Float = 8f,
+    var score2xTimer: Float = 0f,
+    var score2xMax: Float = 8f,
+    var turboTimer: Float = 0f,
+    var turboMax: Float = 5f
+) {
+    val isSliding: Boolean get() = slideTimer > 0f && isGrounded
+    val hasBoots: Boolean get() = bootsTimer > 0f
+    val hasMagnet: Boolean get() = magnetTimer > 0f
+    val hasScore2x: Boolean get() = score2xTimer > 0f
+    val hasTurbo: Boolean get() = turboTimer > 0f
+}
+
+data class HudSnapshot(
+    val phase: GamePhase = GamePhase.TITLE,
+    val score: Int = 0,
+    val highScore: Int = 0,
+    val runCoins: Int = 0,
+    val walletCoins: Int = 0,
+    val distanceMeters: Int = 0,
+    val bestDistanceMeters: Int = 0,
+    val effectiveMultiplier: Int = 1,
+    val missionSetLevel: Int = 1,
+    val shieldCount: Int = 0,
+    val puzzlesSolved: Int = 0,
+    val currentCity: CityId = CityId.ISTANBUL,
+    val nextCity: CityId = CityId.TOKYO,
+    val cityLegProgress: Float = 0f,
+    val citiesVisitedThisRun: Int = 1,
+    val activePowerUps: List<ActivePowerUpStatus> = emptyList(),
+    val activeRandomEvent: ActiveRandomEvent? = null,
+    val activeTransitGate: ActiveTransitGate? = null,
+    val projectedGateSigns: List<ProjectedGateSign> = emptyList(),
+    val activeBorderPuzzle: ActiveBorderPuzzle? = null,
+    val reviveCostCoins: Int = 40,
+    val reviveCountdownSec: Float = 5f,
+    val canAffordRevive: Boolean = false,
+    val showSteerHint: Boolean = true,
+    val showJumpHint: Boolean = false,
+    val showSlideHint: Boolean = false,
+    val calloutKind: CalloutKind? = null,
+    val calloutValue: String = "",
+    val isNewRecord: Boolean = false,
+    val speedKmh: Int = 58,
+    val fps: Int = 60
+)
+
+enum class GameEvent {
+    COIN_COLLECTED,
+    POWERUP_COLLECTED,
+    JUMP,
+    SLIDE,
+    LAND,
+    CLOSE_CALL,
+    PUZZLE_OPEN,
+    PUZZLE_TAP,
+    PUZZLE_SUCCESS,
+    PUZZLE_FAIL,
+    SHIELD_BREAK,
+    MISSION_SET_COMPLETE,
+    CITY_TRANSITION,
+    RANDOM_EVENT_START,
+    RANDOM_EVENT_CLEAR,
+    REVIVE_USED,
+    CRASH_OFFER_REVIVE,
+    GAME_OVER
+}
