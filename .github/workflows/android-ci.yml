@@ -1,11 +1,15 @@
-name: Android C++20 CI
+name: Android C++20 CI & Release
 
 on:
   push:
     branches: [ main ]
+    tags: [ 'v*' ]
   pull_request:
     branches: [ main ]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build-and-test:
@@ -45,3 +49,29 @@ jobs:
           name: cityline-3d-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+
+      - name: Publish GitHub Release with APK on tag push
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          APK_NAME="cityline-3d-${TAG}-debug.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "$APK_NAME"
+          sed 's/^          //' <<EOF > release-notes.md
+          ## CITYLINE 3D — Native C++20 Edition
+
+          - **Native C++20 OpenGL ES 3.0 Engine (\`libcityline_native.so\`)** compiled for \`arm64-v8a\`, \`armeabi-v7a\`, and \`x86_64\`
+          - **Multi-pass HDR Bloom**, **ACES Filmic Tone Mapping**, kinetic chromatic speed-warp, wet-road rain reflections, streetlight pools, and dynamic hover-craft headlight cones
+          - **600-particle zero-GC C++ physics pool**
+          - **4 Sculpted 3D Hover-Crafts:** Vortex, Valkyrie, Phantom, Solaris
+          - **5 World-Tour Cities (Randomized Route):** Istanbul, Tokyo, Paris, New York, Cairo
+          - **6 Random Street Events:** Rain Storm, Cargo Drone, Night Blackout, Rush Convoy, Tailwind Tunnel, Roadwork Gauntlet
+          - **Core Runner Systems:** Free-drag steering, Hover-Jump, Aero-Skim, Fast-Drop, Hangar upgrades, Missions, Revive, Daily Bonus, 3D Graphics/Camera/Sensitivity Settings, and 4 Languages (TR, EN, DE, ES)
+
+          ### Install
+          Download \`${APK_NAME}\` below and install on Android 8.0+ (API 26+).
+          EOF
+          gh release create "$TAG" "$APK_NAME" \
+            --title "CITYLINE 3D ${TAG} (C++20 OpenGL ES 3.0)" \
+            --notes-file release-notes.md
