@@ -11,7 +11,7 @@ android {
     ndkVersion = "28.2.13676358"
 
     defaultConfig {
-        applicationId = "com.cityline.game"
+        applicationId = "com.alpha_platform.cityline.game"
         minSdk = 26
         targetSdk = 35
         versionCode = 3
