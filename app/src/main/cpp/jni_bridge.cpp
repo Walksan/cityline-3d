@@ -33,6 +33,20 @@ Java_com_cityline_game_gl_NativeEngineBridge_nativeSurfaceChanged(JNIEnv*, jclas
 }
 
 JNIEXPORT void JNICALL
+Java_com_cityline_game_gl_NativeEngineBridge_nativeUploadTexture(
+    JNIEnv* env, jclass, jlong handle,
+    jint slot, jint channelKind, jint width, jint height,
+    jobject directBuffer
+) {
+    auto* renderer = reinterpret_cast<NativeCityRenderer*>(handle);
+    if (!renderer || !directBuffer) return;
+    auto* pixels = static_cast<const uint8_t*>(env->GetDirectBufferAddress(directBuffer));
+    if (pixels) {
+        renderer->uploadTexture(slot, channelKind, width, height, pixels);
+    }
+}
+
+JNIEXPORT void JNICALL
 Java_com_cityline_game_gl_NativeEngineBridge_nativeEmitBurst(
     JNIEnv*, jclass, jlong handle, jint kind, jfloat x, jfloat y, jfloat z, jint colA, jint colB
 ) {

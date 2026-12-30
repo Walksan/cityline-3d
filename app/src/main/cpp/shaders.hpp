@@ -6,13 +6,16 @@
 namespace cityline {
 
 /**
- * Multi-pass OpenGL ES 3.0 GLSL Shaders:
- * 1. Atmospheric Sky Dome (gradient, sun halo, storm clouds, twinkling night blackout stars)
- * 2. Lit 3D PBR-inspired World Shader (hemisphere ambient, directional sunlight, Blinn-Phong + Fresnel,
- *    procedural skyscraper windows, procedural city avenue with zebra crossings, wet-rain reflections,
- *    streetlight pools, under-craft repulsor glow, and dynamic twin headlight cones!)
- * 3. Separable 9-tap Gaussian Bloom Blur shader
- * 4. ACES Filmic Tone-Mapping + HDR Bloom Composite + Speed Chromatic-Aberration & Vignette shader!
+ * Multi-pass OpenGL ES 3.0 PBR Shaders with Real 1024x1024 Textures:
+ * - Sky Dome Shader (gradient, 2-octave volumetric clouds, sun halo, night stars)
+ * - Full PBR Lit World Shader:
+ *   * Screen-space cotangent TBN normal mapping (dFdx/dFdy)
+ *   * Real Albedo + Tangent-Space Normal + Packed PBR (R=Roughness, G=Emissive, B=AO)
+ *   * World-proportional triplanar facade mapping for all 5 cities (zero stretch!)
+ *   * Real asphalt + cobblestone sidewalk textures with asphalt-grain paint bleed,
+ *     puddle-masked rain reflections, streetlight pools, repulsor glow, and headlight cones!
+ *   * Brushed titanium & carbon-fiber armor mapping on 3D Hover-Crafts!
+ * - Separable 9-tap Gaussian HDR Bloom + ACES Filmic Composite + Speed Chromatic Warp
  */
 namespace shaders {
 
@@ -61,13 +64,12 @@ void main() {
     vec3 sky = mix(uSkyHorizon, uSkyMid, smoothstep(0.0, 0.44, y));
     sky = mix(sky, uSkyTop, smoothstep(0.40, 1.0, y));
 
-    // Soft drifting atmospheric clouds via 2-octave value noise
     if (vUv.y > 0.38) {
         vec2 cUv = vec2(vUv.x * 3.4 + uTime * 0.018, vUv.y * 5.2);
         float n = valueNoise(cUv) * 0.65 + valueNoise(cUv * 2.1 + 4.3) * 0.35;
         float cloudMask = smoothstep(0.56, 0.80, n) * smoothstep(0.38, 0.56, vUv.y) * smoothstep(0.98, 0.72, vUv.y);
         vec3 cloudCol = mix(vec3(1.0, 0.97, 0.92), vec3(0.36, 0.42, 0.52), max(uRain, uBlackout));
-        sky = mix(sky, cloudCol, cloudMask * (0.28 + uRain * 0.22));
+        sky = mix(sky, cloudCol, cloudMask * (0.30 + uRain * 0.24));
     }
 
     vec3 stormTint = vec3(0.14, 0.19, 0.26);
@@ -75,7 +77,6 @@ void main() {
     sky = mix(sky, mix(sky * 0.42, stormTint, 0.58), uRain * 0.80);
     sky = mix(sky, mix(nightTint, sky * 0.18, 0.32), uBlackout * 0.90);
 
-    // Glowing Sun / Moon disk + bloom-triggering core
     vec2 d = vUv - uSunPos;
     d.x *= uAspect;
     float dist = length(d);
@@ -85,7 +86,6 @@ void main() {
     sky += sunTint * halo * 0.72;
     sky = mix(sky, sunTint * 1.15, disk);
 
-    // Crisp twinkling stars during Night Blackout
     if (uBlackout > 0.08 && vUv.y > 0.44) {
         vec2 grid = floor(vUv * vec2(100.0, 150.0));
         float rnd = hash21(grid);
@@ -103,6 +103,7 @@ constexpr const char* kWorldVert = R"(#version 300 es
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec3 aNormal;
 layout(location = 2) in vec3 aColor;
+layout(location = 3) in vec2 aUv;
 
 uniform mat4 uMvp;
 uniform mat4 uModel;
@@ -110,12 +111,14 @@ uniform mat4 uModel;
 out vec3 vWorldPos;
 out vec3 vNormal;
 out vec3 vVertColor;
+out vec2 vUv;
 
 void main() {
     vec4 wp = uModel * vec4(aPos, 1.0);
     vWorldPos = wp.xyz;
     vNormal = normalize(mat3(uModel) * aNormal);
     vVertColor = aColor;
+    vUv = aUv;
     gl_Position = uMvp * vec4(aPos, 1.0);
 }
 )";
@@ -126,9 +129,18 @@ precision highp float;
 in vec3 vWorldPos;
 in vec3 vNormal;
 in vec3 vVertColor;
+in vec2 vUv;
 
 uniform vec4 uTintColor;
-uniform int uMatType; // 0=lit matte, 1=skyscraper windows, 2=city avenue, 3=emissive, 4=metallic craft/coins
+uniform int uMatType; // 0=lit matte, 1=PBR city building, 2=PBR city avenue, 3=emissive, 4=PBR metallic craft/vehicle, 5=metallic untextured coin/shield
+uniform int uUseTextures;
+uniform sampler2D uAlbedoTex;
+uniform sampler2D uNormalTex;
+uniform sampler2D uPbrTex;       // R=Roughness, G=Emissive, B=AO
+uniform sampler2D uSideAlbedoTex;
+uniform sampler2D uSideNormalTex;
+uniform sampler2D uSidePbrTex;
+
 uniform vec3 uCamPos;
 uniform vec3 uSunDir;
 uniform vec3 uFogColor;
@@ -139,7 +151,6 @@ uniform float uBlackout;
 uniform vec3 uPlayerPos;
 uniform vec3 uThrusterColor;
 uniform vec3 uWindowLitColor;
-uniform vec3 uWindowDarkColor;
 uniform vec3 uAsphaltColor;
 uniform vec3 uSidewalkColor;
 uniform vec3 uCurbColor;
@@ -147,10 +158,23 @@ uniform vec3 uLaneColor;
 
 out vec4 fragColor;
 
-float hash21(vec2 p) {
-    p = fract(p * vec2(234.34, 435.345));
-    p += dot(p, p + 34.23);
-    return fract(p.x * p.y);
+// Screen-space cotangent normal mapping (works on any arbitrary 3D surface with zero tangent VBOs!)
+vec3 perturbNormal(vec3 N, vec3 pos, vec2 uv, vec3 mapN, float strength) {
+    vec3 dp1 = dFdx(pos);
+    vec3 dp2 = dFdy(pos);
+    vec2 duv1 = dFdx(uv);
+    vec2 duv2 = dFdy(uv);
+    vec3 dp2perp = cross(dp2, N);
+    vec3 dp1perp = cross(N, dp1);
+    vec3 T = dp2perp * duv1.x + dp1perp * duv2.x;
+    vec3 B = dp2perp * duv1.y + dp1perp * duv2.y;
+    float maxSq = max(dot(T, T), dot(B, B));
+    if (maxSq < 1e-8) return N;
+    float invmax = inversesqrt(maxSq);
+    mat3 TBN = mat3(T * invmax, B * invmax, N);
+    vec3 tn = mapN * 2.0 - 1.0;
+    tn.xy *= strength;
+    return normalize(TBN * normalize(tn));
 }
 
 void main() {
@@ -160,113 +184,145 @@ void main() {
 
     vec3 baseColor = vVertColor * uTintColor.rgb;
     float alpha = uTintColor.a;
-    float specStrength = 0.24;
-    float shininess = 32.0;
+    float roughness = 0.62;
+    float metallic = 0.05;
+    float ao = 1.0;
     vec3 emissive = vec3(0.0);
 
-    if (uMatType == 1) {
-        // High-detail procedural architectural skyscraper window grid + warm glowing interiors
-        if (N.y < 0.65 && vWorldPos.y > 0.45) {
-            float uCoord = abs(N.x) > 0.5 ? vWorldPos.z : vWorldPos.x;
-            vec2 winGrid = vec2(uCoord * 2.25, vWorldPos.y * 1.75);
-            vec2 cell = floor(winGrid);
-            vec2 f = fract(winGrid);
-            float inWin = step(0.16, f.x) * step(f.x, 0.84) * step(0.20, f.y) * step(f.y, 0.82);
-            if (inWin > 0.5) {
-                float rnd = hash21(cell + floor(vWorldPos.xz * 0.12));
-                float litCut = mix(0.60, 0.24, uBlackout);
-                if (rnd > litCut) {
-                    baseColor = uWindowLitColor;
-                    emissive = uWindowLitColor * mix(0.55, 1.30, uBlackout);
-                } else {
-                    baseColor = uWindowDarkColor;
-                    specStrength = 0.68;
-                    shininess = 56.0;
-                }
-            }
+    if (uMatType == 1 && uUseTextures > 0) {
+        // Real 1024x1024 Photorealistic City Facade (world-proportional triplanar UVs!)
+        if (N.y < 0.65) {
+            float uAxis = abs(N.x) > 0.5 ? vWorldPos.z : vWorldPos.x;
+            vec2 bUv = vec2(uAxis * 0.28, -vWorldPos.y * 0.24);
+            vec3 alb = texture(uAlbedoTex, bUv).rgb;
+            vec3 nrm = texture(uNormalTex, bUv).rgb;
+            vec3 pbr = texture(uPbrTex, bUv).rgb;
+
+            // Subtle per-building tint variation while preserving authentic photorealistic masonry/glass
+            baseColor = alb * mix(vec3(1.0), uTintColor.rgb * 1.15, 0.14);
+            N = perturbNormal(N, vWorldPos, bUv, nrm, 0.85);
+            roughness = clamp(pbr.r, 0.14, 0.95);
+            ao = clamp(pbr.b, 0.40, 1.0);
+
+            // Real illuminated windows blaze warmly during dusk & Night Blackout -> triggers HDR Bloom!
+            float emMask = pbr.g;
+            emissive = alb * emMask * mix(0.55, 2.15, uBlackout);
+        } else {
+            roughness = 0.82;
         }
-    } else if (uMatType == 2) {
-        // 3D City Avenue: Asphalt micro-bands, curbs, sidewalks, zebra crossings, wet sheen, streetlight pools & hover-craft headlights!
+    } else if (uMatType == 2 && uUseTextures > 0) {
+        // Real 1024x1024 Photorealistic Asphalt Avenue + Granite Cobblestone Sidewalks!
         float ax = abs(vWorldPos.x);
         float wz = -vWorldPos.z + uRoadScroll;
 
         if (ax > 1.15) {
-            float tile = step(0.92, fract(wz * 0.7)) + step(0.92, fract(ax * 1.4));
-            baseColor = mix(uSidewalkColor, uSidewalkColor * 0.84, clamp(tile, 0.0, 1.0));
-            specStrength = 0.14 + uRain * 0.55;
+            vec2 sUv = vec2(vWorldPos.x * 0.46, wz * 0.34);
+            vec3 alb = texture(uSideAlbedoTex, sUv).rgb;
+            vec3 nrm = texture(uSideNormalTex, sUv).rgb;
+            vec3 pbr = texture(uSidePbrTex, sUv).rgb;
+
+            baseColor = alb * mix(vec3(1.0), uSidewalkColor * 1.25, 0.22);
+            N = perturbNormal(N, vWorldPos, sUv, nrm, 0.90);
+            roughness = mix(pbr.r, 0.18, uRain * 0.72);
+            ao = pbr.b;
         } else if (ax > 1.02) {
             float joint = step(0.90, fract(wz * 0.55));
             baseColor = mix(uCurbColor, uCurbColor * 0.76, joint);
-            specStrength = 0.20 + uRain * 0.50;
+            roughness = mix(0.65, 0.22, uRain * 0.7);
         } else {
-            float band = step(0.5, fract(wz * 0.10));
-            baseColor = mix(uAsphaltColor, uAsphaltColor * 1.09, band);
+            vec2 rUv = vec2(vWorldPos.x * 0.52, wz * 0.28);
+            vec3 alb = texture(uAlbedoTex, rUv).rgb;
+            vec3 nrm = texture(uNormalTex, rUv).rgb;
+            vec3 pbr = texture(uPbrTex, rUv).rgb;
 
-            // Crisp dashed lane lines
+            baseColor = alb * mix(vec3(0.92), uAsphaltColor * 2.1, 0.18);
+            float puddle = smoothstep(0.62, 0.36, pbr.r) * uRain;
+            // Raised asphalt pebbles keep normal relief; smooth wet puddles flatten into mirrors!
+            N = perturbNormal(N, vWorldPos, rUv, nrm, mix(0.75, 0.12, puddle));
+            roughness = mix(pbr.r, 0.08, puddle);
+            ao = pbr.b;
+
+            // Painted dashed lane dividers (let slight asphalt texture bleed through!)
             float onDivider = smoothstep(0.032, 0.015, abs(ax - 0.34));
             float dash = step(0.42, fract(wz * 0.22));
-            baseColor = mix(baseColor, uLaneColor, onDivider * dash * 0.94);
+            float paintMask = onDivider * dash * 0.88;
+            baseColor = mix(baseColor, uLaneColor * (0.78 + 0.35 * alb.r), paintMask);
 
-            // Zebra pedestrian crosswalk
+            // Pedestrian zebra crosswalk painted on real asphalt!
             float cwCycle = fract(wz * 0.036);
             if (cwCycle < 0.062 && ax < 0.90) {
                 float stripe = step(0.44, fract((vWorldPos.x + 1.0) * 4.2));
-                baseColor = mix(baseColor, vec3(0.93, 0.95, 0.97), stripe * 0.88);
+                baseColor = mix(baseColor, vec3(0.92, 0.94, 0.96) * (0.80 + 0.30 * alb.r), stripe * 0.82);
             }
 
-            // Mirror-like wet-road sky reflection tint during Rain Storm!
-            if (uRain > 0.05) {
-                float ripple = sin(wz * 4.0 + vWorldPos.x * 11.0) * 0.5 + 0.5;
-                baseColor = mix(baseColor, uFogColor * 0.65, uRain * (0.24 + 0.12 * ripple));
+            // Mirror-like sky reflection tint inside wet asphalt puddles during Rain Storm!
+            if (puddle > 0.02) {
+                vec3 reflCol = mix(uFogColor, vec3(0.18, 0.26, 0.38), uBlackout);
+                baseColor = mix(baseColor, reflCol, puddle * 0.42);
             }
-            specStrength = 0.18 + uRain * 1.15;
-            shininess = mix(26.0, 88.0, uRain);
         }
 
-        // Periodic warm streetlight pools glowing along left & right curbs!
+        // Warm streetlight pools along left & right curbs
         float lampCycle = abs(fract(wz * 0.092) - 0.5) * 2.0;
         float lampPool = smoothstep(0.55, 0.0, lampCycle) * smoothstep(0.55, 1.18, ax) * smoothstep(1.85, 1.18, ax);
-        emissive += uWindowLitColor * lampPool * mix(0.14, 0.52, max(uBlackout, uRain * 0.6));
+        emissive += uWindowLitColor * lampPool * mix(0.16, 0.58, max(uBlackout, uRain * 0.6));
 
-        // Glowing hover-craft under-chassis repulsor pad light directly beneath craft
+        // Glowing Hover-Craft under-chassis repulsor light directly beneath the craft
         float dCraft = length(vec2(vWorldPos.x - uPlayerPos.x, vWorldPos.z - uPlayerPos.z));
-        float repulsor = smoothstep(0.75, 0.0, dCraft) * smoothstep(1.6, 0.0, uPlayerPos.y);
-        emissive += uThrusterColor * repulsor * 0.62;
+        float repulsor = smoothstep(0.80, 0.0, dCraft) * smoothstep(1.6, 0.0, uPlayerPos.y);
+        emissive += uThrusterColor * repulsor * 0.68;
 
-        // Dynamic Twin Headlight Cones cutting down the avenue ahead of the craft!
+        // Dynamic Twin Headlight Cones illuminating real normal-mapped asphalt ahead!
         float ahead = -(vWorldPos.z - uPlayerPos.z);
-        if (ahead > 0.1 && ahead < 16.0) {
+        if (ahead > 0.1 && ahead < 16.5) {
             float spread = 0.24 + ahead * 0.105;
             float lateral = abs(vWorldPos.x - uPlayerPos.x);
-            float cone = smoothstep(spread, 0.0, lateral) * smoothstep(16.0, 0.5, ahead);
-            float beamBoost = mix(0.24, 1.15, max(uBlackout, uRain * 0.55));
-            emissive += vec3(0.95, 0.98, 1.0) * cone * beamBoost;
+            float cone = smoothstep(spread, 0.0, lateral) * smoothstep(16.5, 0.5, ahead);
+            float beamBoost = mix(0.24, 1.18, max(uBlackout, uRain * 0.55));
+            emissive += vec3(0.95, 0.98, 1.0) * cone * beamBoost * (0.65 + 0.35 * max(dot(N, vec3(0.0, 0.5, 0.86)), 0.0));
         }
-    } else if (uMatType == 4) {
-        // Metallic Automotive / Aerospace Finish with crisp Fresnel rim light
-        specStrength = 0.95;
-        shininess = 72.0;
+    } else if (uMatType == 4 && uUseTextures > 0) {
+        // Real 1024x1024 Brushed Titanium & Carbon-Fiber Hull Texture on Hover-Crafts & Vehicles!
+        vec2 cUv = vUv * 2.2;
+        vec3 alb = texture(uAlbedoTex, cUv).rgb;
+        vec3 nrm = texture(uNormalTex, cUv).rgb;
+        vec3 pbr = texture(uPbrTex, cUv).rgb;
+
+        baseColor = baseColor * mix(vec3(1.0), alb * 1.48, 0.65);
+        N = perturbNormal(N, vWorldPos, cUv, nrm, 0.72);
+        roughness = clamp(pbr.r * 0.75, 0.12, 0.65);
+        metallic = 0.62;
+        ao = pbr.b;
         float fresnel = pow(max(1.0 - max(dot(N, V), 0.0), 0.0001), 2.5);
-        emissive += baseColor * fresnel * 0.42;
+        emissive += baseColor * fresnel * 0.38;
+    } else if (uMatType == 5) {
+        // Polished metallic untextured (Spinning Gold Coins, Geodesic Energy Shield Dome)
+        roughness = 0.16;
+        metallic = 0.88;
+        float fresnel = pow(max(1.0 - max(dot(N, V), 0.0), 0.0001), 2.4);
+        emissive += baseColor * fresnel * 0.45;
     }
 
     vec3 litColor;
     if (uMatType == 3) {
-        // High-energy emissive (thrusters, beacons, neon trims, sparks -> triggers HDR Bloom!)
-        litColor = baseColor * 1.25;
+        litColor = baseColor * 1.28;
     } else {
         float NdotL = max(dot(N, L), 0.0);
         vec3 H = normalize(L + V);
+        float shininess = mix(110.0, 12.0, roughness);
+        float specStrength = mix(1.15, 0.08, roughness) * (0.65 + metallic * 0.65);
         float spec = pow(max(dot(N, H), 0.0001), shininess) * specStrength;
 
+        // Hemisphere sky/ground ambient modulated by PBR Ambient Occlusion
         float hemi = N.y * 0.5 + 0.5;
-        vec3 skyAmb = mix(vec3(0.46, 0.45, 0.54), vec3(0.14, 0.18, 0.30), uBlackout);
-        vec3 groundAmb = vec3(0.23, 0.22, 0.26);
-        vec3 ambient = mix(groundAmb, skyAmb, hemi) * mix(1.0, 0.46, uBlackout);
+        vec3 skyAmb = mix(vec3(0.50, 0.49, 0.58), vec3(0.14, 0.18, 0.30), uBlackout);
+        vec3 groundAmb = vec3(0.24, 0.23, 0.27);
+        vec3 ambient = mix(groundAmb, skyAmb, hemi) * mix(1.0, 0.44, uBlackout) * ao;
 
-        float sunPower = mix(0.90, 0.26, max(uRain * 0.65, uBlackout));
+        float sunPower = mix(0.95, 0.26, max(uRain * 0.65, uBlackout));
         vec3 sunCol = vec3(1.0, 0.96, 0.88);
-        litColor = baseColor * (ambient + sunCol * NdotL * sunPower) + sunCol * spec * sunPower + emissive;
+        vec3 specTint = mix(sunCol, baseColor, metallic * 0.55);
+        litColor = baseColor * (ambient + sunCol * NdotL * sunPower) + specTint * spec * sunPower + emissive;
     }
 
     float camDist = length(uCamPos - vWorldPos);
@@ -286,7 +342,7 @@ out vec4 fragColor;
 void main() {
     vec3 col = texture(uSceneTex, vUv).rgb;
     float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
-    float mask = smoothstep(0.76, 1.05, lum);
+    float mask = smoothstep(0.76, 1.06, lum);
     fragColor = vec4(col * mask, 1.0);
 }
 )";
@@ -315,8 +371,8 @@ in vec2 vUv;
 uniform sampler2D uSceneTex;
 uniform sampler2D uBloomTex;
 uniform float uBloomStrength;
-uniform float uSpeedWarp; // 0..1 triggers subtle radial chromatic aberration & kinetic vignette
-uniform vec4 uFlashColor; // rgb + alpha screen flash
+uniform float uSpeedWarp;
+uniform vec4 uFlashColor;
 out vec4 fragColor;
 
 vec3 acesToneMap(vec3 x) {
@@ -332,7 +388,6 @@ void main() {
     vec2 centered = vUv - 0.5;
     float edgeDist = length(centered);
 
-    // Subtle kinetic chromatic aberration on outer edges during Turbo / high speed
     vec3 scene;
     if (uSpeedWarp > 0.05) {
         vec2 shift = centered * uSpeedWarp * 0.0085 * edgeDist;
@@ -346,14 +401,9 @@ void main() {
     vec3 bloom = texture(uBloomTex, vUv).rgb * uBloomStrength;
     vec3 hdr = scene + bloom;
 
-    // Gentle ACES filmic polish preserving crisp daylight colors
-    vec3 mapped = mix(clamp(hdr, 0.0, 1.0), acesToneMap(hdr * 1.08), 0.42);
-
-    // Subtle kinetic edge vignette
+    vec3 mapped = mix(clamp(hdr, 0.0, 1.0), acesToneMap(hdr * 1.06), 0.40);
     float vig = 1.0 - smoothstep(0.55, 1.08, edgeDist) * (0.14 + uSpeedWarp * 0.16);
     mapped *= vig;
-
-    // Screen flash overlay (gate clear / impact)
     mapped = mix(mapped, uFlashColor.rgb, uFlashColor.a * 0.55);
 
     fragColor = vec4(mapped, 1.0);

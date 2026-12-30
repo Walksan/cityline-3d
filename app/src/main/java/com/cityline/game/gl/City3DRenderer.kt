@@ -1,28 +1,32 @@
 package com.cityline.game.gl
 
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.opengl.GLSurfaceView
 import com.cityline.game.engine.GameEngine
 import com.cityline.game.engine.PerspectiveProjector
 import com.cityline.game.model.GamePhase
 import com.cityline.game.model.HudSnapshot
 import com.cityline.game.model.ProjectedGateSign
+import java.nio.ByteBuffer
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 
 /**
  * Zero-allocation Kotlin-to-C++20 GL renderer adapter.
- * Packs the live 3D simulation state into pre-allocated flat arrays and delegates
- * all OpenGL ES 3.0 geometry, multi-pass HDR Bloom, ACES filmic tone mapping,
- * dynamic reflections, and 600-particle physics to libcityline_native.so!
+ * Uploads all 24 1024x1024 PBR textures (Albedo + Normal + Roughness/Emissive/AO)
+ * directly to C++ OpenGL ES 3.0 VRAM on surface creation and streams live frame state
+ * to libcityline_native.so at 60-120fps.
  */
 class City3DRenderer(
+    private val context: Context,
     private val engine: GameEngine,
     private val onHudSnapshot: (HudSnapshot) -> Unit
 ) : GLSurfaceView.Renderer {
 
     private var nativeHandle: Long = 0L
 
-    // Pre-allocated flat transfer buffers (zero per-frame GC churn!)
     private val headerBuf = FloatArray(32)
     private val paletteBuf = IntArray(25)
     private val buildingsBuf = FloatArray(64 * 7)
@@ -47,7 +51,56 @@ class City3DRenderer(
             nativeHandle = NativeEngineBridge.nativeCreate()
         }
         NativeEngineBridge.nativeSurfaceCreated(nativeHandle)
+        uploadAllPbrTextures()
         lastFrameNanos = 0L
+    }
+
+    private fun uploadAllPbrTextures() {
+        val slotNames = arrayOf(
+            "asphalt",
+            "sidewalk",
+            "bldg_istanbul",
+            "bldg_tokyo",
+            "bldg_paris",
+            "bldg_newyork",
+            "bldg_cairo",
+            "craft_hull"
+        )
+        val suffixes = arrayOf("albedo", "normal", "pbr")
+        val opts = BitmapFactory.Options().apply {
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+            inScaled = false
+        }
+        // Single reusable 4MB direct ByteBuffer keeps peak load memory minimal!
+        var pixelBuf = ByteBuffer.allocateDirect(1024 * 1024 * 4)
+
+        val assets = context.assets
+        for (slot in slotNames.indices) {
+            for (ch in suffixes.indices) {
+                val path = "textures/${slotNames[slot]}_${suffixes[ch]}.jpg"
+                runCatching {
+                    assets.open(path).use { stream ->
+                        val bmp = BitmapFactory.decodeStream(stream, null, opts) ?: return@use
+                        val needed = bmp.width * bmp.height * 4
+                        if (pixelBuf.capacity() < needed) {
+                            pixelBuf = ByteBuffer.allocateDirect(needed)
+                        }
+                        pixelBuf.clear()
+                        bmp.copyPixelsToBuffer(pixelBuf)
+                        pixelBuf.rewind()
+                        NativeEngineBridge.nativeUploadTexture(
+                            nativeHandle,
+                            slot,
+                            ch,
+                            bmp.width,
+                            bmp.height,
+                            pixelBuf
+                        )
+                        bmp.recycle()
+                    }
+                }
+            }
+        }
     }
 
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
@@ -73,7 +126,6 @@ class City3DRenderer(
 
         engine.update(dt)
 
-        // Trigger rich native C++ 3D particle explosions on key gameplay beats!
         val p = engine.player
         val pal = engine.currentPalette
         if (engine.runCoins > prevRunCoins) {
@@ -89,7 +141,6 @@ class City3DRenderer(
         prevPuzzles = engine.puzzlesSolved
         prevShield = p.shieldCount
 
-        // Pack header (32 floats)
         val tGate = engine.activeTransitGate
         val bGate = engine.activeBorderGate
         headerBuf[0] = dt
@@ -114,7 +165,7 @@ class City3DRenderer(
         headerBuf[19] = engine.blackoutIntensity
         headerBuf[20] = engine.shakeIntensity
         headerBuf[21] = engine.screenFlashAlpha
-        headerBuf[22] = engine.screenFlashColor.toFloat()
+        headerBuf[22] = 0f
         headerBuf[23] = tGate?.z ?: -10f
         headerBuf[24] = bGate?.z ?: -10f
         headerBuf[25] = if (bGate != null && bGate.opened) bGate.openProgress * 1.4f else 0f
@@ -125,7 +176,6 @@ class City3DRenderer(
         headerBuf[30] = engine.treasureDrone.z
         headerBuf[31] = if (engine.phase == GamePhase.PLAYING || engine.phase == GamePhase.TITLE) 1f else 0f
 
-        // Pack 25 city palette ints + active craft thruster color
         paletteBuf[0] = pal.skyTop
         paletteBuf[1] = pal.skyMid
         paletteBuf[2] = pal.skyHorizon
@@ -152,7 +202,6 @@ class City3DRenderer(
         paletteBuf[23] = engine.screenFlashColor
         paletteBuf[24] = engine.profile.selectedCraft.thrusterColor
 
-        // Pack buildings
         var bCount = 0
         for (b in engine.buildings) {
             if (bCount >= 64) break
@@ -167,7 +216,6 @@ class City3DRenderer(
             bCount++
         }
 
-        // Pack street props
         var pCount = 0
         for (prop in engine.streetProps) {
             if (pCount >= 64) break
@@ -178,7 +226,6 @@ class City3DRenderer(
             pCount++
         }
 
-        // Pack obstacles
         var oCount = 0
         for (o in engine.obstacles) {
             if (o.shattered || oCount >= 48) continue
@@ -195,7 +242,6 @@ class City3DRenderer(
             oCount++
         }
 
-        // Pack coins
         var cCount = 0
         for (c in engine.coins) {
             if (c.collected || cCount >= 96) continue
@@ -208,7 +254,6 @@ class City3DRenderer(
             cCount++
         }
 
-        // Pack power-ups
         var puCount = 0
         for (pu in engine.powerUps) {
             if (pu.collected || puCount >= 16) continue
@@ -221,7 +266,6 @@ class City3DRenderer(
             puCount++
         }
 
-        // Invoke native C++20 multi-pass OpenGL ES 3.0 HDR Bloom renderer!
         NativeEngineBridge.nativeRenderFrame(
             nativeHandle,
             headerBuf,
@@ -234,7 +278,6 @@ class City3DRenderer(
             outGateProj
         )
 
-        // Read back projected 3D highway gate signboard screen coordinates
         if (tGate != null && !tGate.resolved && outGateProj[2] > 0.1f) {
             engine.projectedGateSigns = tGate.lanes.mapIndexedNotNull { idx, lane ->
                 val nx = outGateProj[idx * 3]
@@ -246,7 +289,6 @@ class City3DRenderer(
             engine.projectedGateSigns = emptyList()
         }
 
-        // Publish HUD snapshot cleanly to Compose
         hudPublishTimer += dt
         if (hudPublishTimer >= 0.032f || engine.projectedGateSigns.isNotEmpty()) {
             hudPublishTimer = 0f

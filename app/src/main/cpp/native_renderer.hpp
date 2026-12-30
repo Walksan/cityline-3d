@@ -2,29 +2,48 @@
 
 #include <GLES3/gl3.h>
 #include <cmath>
+#include <cstring>
 #include <algorithm>
 #include "math3d.hpp"
 #include "shaders.hpp"
 #include "mesh_gen.hpp"
 #include "particle_system.hpp"
 
+#ifndef GL_TEXTURE_MAX_ANISOTROPY_EXT
+#define GL_TEXTURE_MAX_ANISOTROPY_EXT 0x84FE
+#endif
+#ifndef GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT
+#define GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT 0x84FF
+#endif
+
 namespace cityline {
 
 /**
- * Over-the-top Native C++20 Multi-Pass OpenGL ES 3.0 Renderer:
- * - Offscreen HDR Scene FBO + Half-Res Ping-Pong Separable Gaussian Bloom FBOs
- * - ACES Filmic Tone Mapping + Speed-Warp Chromatic Aberration + Kinetic Vignette
- * - 600-particle native C++ physics (thruster plasma streams, bouncing debris, sparks, rain)
- * - 4 sculpted 3D aerospace Hover-Craft models & 5 iconic 3D world city skylines!
+ * Native C++20 Multi-Pass OpenGL ES 3.0 PBR Engine:
+ * - 8 Full 1024x1024 PBR Material Sets (24 textures: Albedo + Normal + Roughness/Emissive/AO)
+ * - Hardware Trilinear Mipmaps + Anisotropic Filtering (up to 8x)
+ * - Offscreen HDR Scene FBO + Ping-Pong Gaussian Bloom + ACES Filmic Composite + Speed Warp
+ * - 600-particle zero-GC C++ physics pool
  */
 class NativeCityRenderer {
 public:
+    static constexpr int kTexSlots = 8; // 0=asphalt, 1=sidewalk, 2..6=5 cities, 7=craft_hull
+
     void onSurfaceCreated() {
         glEnable(GL_DEPTH_TEST);
         glDepthFunc(GL_LEQUAL);
         glEnable(GL_BLEND);
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
         glDisable(GL_CULL_FACE);
+
+        // Query GPU anisotropic filtering support for crisp receding streets & facades
+        const char* exts = reinterpret_cast<const char*>(glGetString(GL_EXTENSIONS));
+        if (exts && std::strstr(exts, "GL_EXT_texture_filter_anisotropic") != nullptr) {
+            glGetFloatv(GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT, &maxAniso_);
+            maxAniso_ = std::min(maxAniso_, 8.0f);
+        } else {
+            maxAniso_ = 1.0f;
+        }
 
         skyProg_ = shaders::linkProgram(shaders::kQuadVert, shaders::kSkyFrag);
         worldProg_ = shaders::linkProgram(shaders::kWorldVert, shaders::kWorldFrag);
@@ -35,6 +54,7 @@ public:
         meshes_.init();
         particles_.reset();
         cacheUniforms();
+        texturesReady_ = false;
     }
 
     void onSurfaceChanged(int w, int h) {
@@ -44,8 +64,40 @@ public:
         rebuildPostFbos();
     }
 
+    /**
+     * Uploads a decoded 1024x1024 RGBA8888 texture directly into OpenGL ES 3.0 VRAM
+     * with hardware mipmaps and anisotropic filtering.
+     * channelKind: 0 = Albedo, 1 = Normal, 2 = PBR (R=Roughness, G=Emissive, B=AO)
+     */
+    void uploadTexture(int slot, int channelKind, int w, int h, const uint8_t* rgbaPixels) {
+        if (slot < 0 || slot >= kTexSlots || channelKind < 0 || channelKind > 2 || !rgbaPixels) return;
+        GLuint& texId = (channelKind == 0) ? texAlbedo_[slot]
+                      : (channelKind == 1) ? texNormal_[slot]
+                                           : texPbr_[slot];
+        if (texId == 0) {
+            glGenTextures(1, &texId);
+        }
+        glBindTexture(GL_TEXTURE_2D, texId);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgbaPixels);
+        glGenerateMipmap(GL_TEXTURE_2D);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+        if (maxAniso_ > 1.0f) {
+            glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT, maxAniso_);
+        }
+        glBindTexture(GL_TEXTURE_2D, 0);
+
+        if (slot == kTexSlots - 1 && channelKind == 2) {
+            texturesReady_ = true;
+        }
+    }
+
     void destroy() {
         destroyPostFbos();
+        destroyTextures();
         meshes_.destroy();
         if (skyProg_) glDeleteProgram(skyProg_);
         if (worldProg_) glDeleteProgram(worldProg_);
@@ -67,33 +119,23 @@ public:
 
     int activeParticleCount() const { return particles_.activeCount; }
 
-    /**
-     * Renders a full 3D frame from packed Kotlin simulation buffers and writes
-     * projected 3D highway gate screen coordinates back into outGateProj[9].
-     */
     void renderFrame(
-        const float* header,     // 32 floats
-        const int* palette,      // 25 ints
-        const float* buildings,  // bCount * 7 floats
-        int bCount,
-        const float* props,      // pCount * 3 floats
-        int pCount,
-        const float* obstacles,  // oCount * 9 floats
-        int oCount,
-        const float* coins,      // cCount * 5 floats
-        int cCount,
-        const float* powerUps,   // puCount * 5 floats
-        int puCount,
-        float* outGateProj       // 9 floats: 3 lanes * (normX, normY, scale)
+        const float* header,
+        const int* palette,
+        const float* buildings, int bCount,
+        const float* props, int pCount,
+        const float* obstacles, int oCount,
+        const float* coins, int cCount,
+        const float* powerUps, int puCount,
+        float* outGateProj
     ) {
-        // Unpack header
         const float dt             = header[0];
         const float worldTime      = header[1];
         const float roadScroll     = header[2];
         const float speed          = header[3];
         const float playerX        = header[4];
         const float playerY        = header[5];
-        const float playerZ        = header[6]; // positive world z (3.2)
+        const float playerZ        = header[6];
         const float bankAngle      = header[7];
         const float pitchAngle     = header[8];
         const float hoverPhase     = header[9];
@@ -110,8 +152,8 @@ public:
         const float shakeIntensity = header[20];
         const float flashAlpha     = header[21];
         const int   flashColor     = palette[23];
-        const float transitGateZ   = header[23]; // < 0 if none
-        const float borderGateZ    = header[24]; // < 0 if none
+        const float transitGateZ   = header[23];
+        const float borderGateZ    = header[24];
         const float borderSpread   = header[25];
         const int   borderOpened   = static_cast<int>(header[26]);
         const int   droneActive    = static_cast<int>(header[27]);
@@ -119,18 +161,14 @@ public:
         const float droneY         = header[29];
         const float droneZ         = header[30];
         const int   isPlaying      = static_cast<int>(header[31]);
+        const int   thrusterHex    = palette[24];
 
-        const int thrusterHex = palette[24];
-
-        // Update 600-particle native C++ physics!
         if (isPlaying > 0) {
             particles_.emitThrusterStream(playerX, playerY, -playerZ, bankAngle, thrusterHex, hasTurbo > 0, quality);
         }
         particles_.update(dt, isPlaying > 0 ? speed : 0.0f);
 
-        // Decide whether to run full multi-pass HDR Bloom FBO pipeline (Medium & High quality!)
         const bool useBloomPipeline = (quality >= 1) && fboReady_;
-
         if (useBloomPipeline) {
             glBindFramebuffer(GL_FRAMEBUFFER, sceneFbo_);
             glViewport(0, 0, viewW_, viewH_);
@@ -141,7 +179,7 @@ public:
 
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
-        // 1. Atmospheric Sky Dome Pass
+        // 1. Sky Dome
         drawSkyDome(palette, playerX, rainIntensity, blackout, worldTime);
 
         // 2. Dynamic 3D Chase Camera
@@ -178,11 +216,19 @@ public:
         );
         vp_ = mul(proj, view);
 
-        // 3. Bind World Shader & Global Environment Uniforms
+        // 3. Bind PBR World Shader & Environment Uniforms
         glUseProgram(worldProg_);
+        glUniform1i(uUseTextures_, texturesReady_ ? 1 : 0);
+        glUniform1i(uAlbedoTex_, 0);
+        glUniform1i(uNormalTex_, 1);
+        glUniform1i(uPbrTex_, 2);
+        glUniform1i(uSideAlbedoTex_, 3);
+        glUniform1i(uSideNormalTex_, 4);
+        glUniform1i(uSidePbrTex_, 5);
+
         glUniform3f(uCamPos_, camX, camY, camZ);
         glUniform3f(uSunDir_, 0.48f, 0.78f, 0.38f);
-        setUniformColor3(uFogColor_, palette[2]); // skyHorizon
+        setUniformColor3(uFogColor_, palette[2]);
         glUniform1f(uFogDensity_, 0.0110f);
         glUniform1f(uRoadScroll_, roadScroll);
         glUniform1f(uRain_, rainIntensity);
@@ -190,19 +236,22 @@ public:
         glUniform3f(uPlayerPos_, playerX, playerY, -playerZ);
         setUniformColor3(uThrusterColor_, hasTurbo > 0 ? 0xFFFF9F1C : thrusterHex);
         setUniformColor3(uWinLit_, palette[10]);
-        setUniformColor3(uWinDark_, palette[11]);
         setUniformColor3(uAsphalt_, palette[15]);
         setUniformColor3(uSidewalk_, palette[13]);
         setUniformColor3(uCurb_, palette[14]);
         setUniformColor3(uLane_, palette[17]);
 
-        // 4. 3D City Avenue Plane
+        // 4. 3D Textured PBR City Avenue (Slot 0 = Asphalt + Slot 1 = Granite Sidewalk!)
+        bindPrimaryPbrSlot(0);
+        bindSecondaryPbrSlot(1);
         drawMesh(meshes_.roadPlane, Mat4::identity(), 2, 0xFFFFFFFF);
 
-        // 5. 3D Iconic World City Landmark
+        // 5. 3D Iconic City Horizon Landmark
+        int cityTexSlot = 2 + cityId;
+        bindPrimaryPbrSlot(cityTexSlot);
         drawLandmark(cityId, palette, worldTime);
 
-        // 6. 3D City Skyscrapers & Apartments
+        // 6. 3D Textured Photorealistic City Buildings (Active City's Facade PBR Set!)
         int bStep = (quality == 0) ? 2 : 1;
         for (int i = 0; i < bCount; i += bStep) {
             const float* b = buildings + i * 7;
@@ -218,14 +267,13 @@ public:
             if (quality >= 1 && hasAwning > 0 && bz < 58.0f) {
                 float sideIn = (bx < 0.0f) ? (bx + bw * 0.5f + 0.13f) : (bx - bw * 0.5f - 0.13f);
                 drawMesh(meshes_.unitBox, trsBox(sideIn, 0.58f, -bz, 0.25f, 0.10f, bd * 0.72f), 0, palette[12]);
-                // Glowing neon storefront strip in Tokyo & New York / Blackout!
                 if (quality == 2 && (cityId == 1 || cityId == 3 || blackout > 0.3f)) {
                     drawMesh(meshes_.unitBox, trsBox(sideIn, 0.70f, -bz, 0.04f, 0.08f, bd * 0.55f), 3, palette[10]);
                 }
             }
         }
 
-        // 7. 3D Streetlamps & City Trees
+        // 7. 3D Streetlamps & Trees
         if (quality >= 1) {
             for (int i = 0; i < pCount; ++i) {
                 const float* p = props + i * 3;
@@ -246,7 +294,8 @@ public:
             }
         }
 
-        // 8. 3D Obstacles (Detailed Vehicles, Hazard Barricades, Overhead Clearance Gantries)
+        // 8. Bind Aerospace Titanium & Carbon-Fiber Hull PBR Set (Slot 7) for Vehicles & Hover-Craft!
+        bindPrimaryPbrSlot(7);
         for (int i = 0; i < oCount; ++i) {
             const float* o = obstacles + i * 9;
             int kind = static_cast<int>(o[0]);
@@ -255,25 +304,19 @@ public:
             if (o[2] < -2.0f || o[2] > 84.0f) continue;
 
             if (kind == 0 || kind == 3) {
-                // Detailed sculpted 3D City Vehicle!
                 int vCol = (colorVar == 0) ? palette[18] : palette[19];
-                // Ground contact shadow
                 drawMesh(meshes_.octaSphere, trsBox(ox, 0.015f, oz, hw * 2.25f, 0.01f, od * 1.08f), 3, 0x77000000);
                 drawMesh(meshes_.cityVehicle, trsBox(ox, 0.0f, oz, hw * 2.0f, oh, od), 4, vCol);
-                // Bright white headlights (+Z face toward player)
                 float fz = oz + od * 0.51f;
                 drawMesh(meshes_.unitBox, trsBox(ox - hw * 0.62f, oh * 0.34f, fz, 0.095f, 0.085f, 0.04f), 3, 0xFFFFF6C8);
                 drawMesh(meshes_.unitBox, trsBox(ox + hw * 0.62f, oh * 0.34f, fz, 0.095f, 0.085f, 0.04f), 3, 0xFFFFF6C8);
             } else if (kind == 1) {
-                // Low striped street barricade
                 drawMesh(meshes_.unitBox, trsBox(ox - hw + 0.08f, 0.0f, oz, 0.08f, oh, 0.12f), 0, palette[21]);
                 drawMesh(meshes_.unitBox, trsBox(ox + hw - 0.08f, 0.0f, oz, 0.08f, oh, 0.12f), 0, palette[21]);
                 drawMesh(meshes_.unitBox, trsBox(ox, 0.14f, oz, hw * 2.0f, oh - 0.14f, od * 0.72f), 0, palette[20]);
-                // Glowing red warning beacons
                 drawMesh(meshes_.octaSphere, trsBox(ox - hw + 0.08f, oh + 0.04f, oz, 0.09f, 0.08f, 0.09f), 3, 0xFFFF4D5A);
                 drawMesh(meshes_.octaSphere, trsBox(ox + hw - 0.08f, oh + 0.04f, oz, 0.09f, 0.08f, 0.09f), 3, 0xFFFF4D5A);
             } else {
-                // Overhead clearance sign gantry
                 drawMesh(meshes_.unitBox, trsBox(ox - hw + 0.05f, 0.0f, oz, 0.10f, oh, 0.14f), 0, palette[21]);
                 drawMesh(meshes_.unitBox, trsBox(ox + hw - 0.05f, 0.0f, oz, 0.10f, oh, 0.14f), 0, palette[21]);
                 drawMesh(meshes_.unitBox, trsBox(ox, bottomClear, oz, hw * 2.0f, oh - bottomClear, od * 0.75f), 0, palette[12]);
@@ -291,7 +334,7 @@ public:
             float s = (val > 1.5f) ? 0.35f : 0.27f;
             Mat4 m = mul(Mat4::translate(cx, cy + bob, -cz),
                      mul(Mat4::rotateY(coinSpin + phase * 57.0f), Mat4::scale(s, s, s)));
-            drawMesh(meshes_.coinDisc, m, 4, 0xFFFFD43B);
+            drawMesh(meshes_.coinDisc, m, 5, 0xFFFFD43B);
         }
 
         // 10. 3D Glowing Power-Up Orbs
@@ -307,7 +350,7 @@ public:
             drawMesh(meshes_.octaSphere, m, 3, static_cast<int>(puCols[type]));
         }
 
-        // 11. 3D Golden Cargo Drone (TREASURE_DRONE Random Event)
+        // 11. 3D Golden Cargo Drone
         if (droneActive > 0) {
             float dz = -droneZ;
             drawMesh(meshes_.unitBox, trsBox(droneX, droneY, dz, 0.58f, 0.22f, 0.44f), 4, 0xFFFFC300);
@@ -319,7 +362,7 @@ public:
             }
         }
 
-        // 12. 3D Overhead 3-Lane Highway Split Gate + Screen Projection
+        // 12. 3D Overhead Highway Split Gate + Screen Projection
         for (int i = 0; i < 9; ++i) outGateProj[i] = -1.0f;
         if (transitGateZ > 0.4f && transitGateZ < 82.0f) {
             float gz = -transitGateZ;
@@ -337,7 +380,7 @@ public:
             }
         }
 
-        // 13. 3D City Border Archway Gate
+        // 13. 3D City Border Archway
         if (borderGateZ > -1.0f && borderGateZ < 84.0f) {
             float gz = -borderGateZ;
             drawMesh(meshes_.unitBox, trsBox(-1.12f - borderSpread, 0.0f, gz, 0.38f, 3.15f, 0.48f), 0, palette[21]);
@@ -348,17 +391,17 @@ public:
             }
         }
 
-        // 14. Sculpted 3D Aerospace Hover-Craft + Thruster Flames + Energy Shield Dome
+        // 14. Sculpted 3D Aerospace Hover-Craft with Real Carbon-Titanium Hull PBR Texture!
         drawHoverCraft(playerX, playerY, -playerZ, bankAngle, pitchAngle, hoverPhase,
                        isSliding > 0, shieldCount > 0, hasTurbo > 0, invulnTimer, craftStyle, thrusterHex, worldTime);
 
-        // 15. Native C++ 600-Particle System + 3D Falling Rain Streaks
+        // 15. Native C++ 600-Particle Physics + Rain
         drawNativeParticlesAndRain(rainIntensity, worldTime, quality);
 
-        // 16. Multi-Pass HDR Bloom + ACES Filmic Composite + Speed Chromatic Warp!
+        // 16. Multi-Pass HDR Bloom + ACES Filmic Composite + Speed Chromatic Warp
         if (useBloomPipeline) {
             float speedWarp = (hasTurbo > 0) ? 0.95f : (speedNorm * 0.35f);
-            float bloomStr = (quality == 2) ? (0.58f + blackout * 0.35f) : 0.36f;
+            float bloomStr = (quality == 2) ? (0.56f + blackout * 0.36f) : 0.34f;
             runPostProcessingPass(bloomStr, speedWarp, flashColor, flashAlpha, quality == 2);
         }
     }
@@ -370,7 +413,12 @@ private:
     GLuint blurProg_ = 0;
     GLuint compositeProg_ = 0;
 
-    // Post-process FBOs
+    GLuint texAlbedo_[kTexSlots] = {};
+    GLuint texNormal_[kTexSlots] = {};
+    GLuint texPbr_[kTexSlots] = {};
+    bool texturesReady_ = false;
+    float maxAniso_ = 1.0f;
+
     GLuint sceneFbo_ = 0, sceneTex_ = 0, sceneDepthRb_ = 0;
     GLuint bloomFbo_[2] = {0, 0};
     GLuint bloomTex_[2] = {0, 0};
@@ -382,11 +430,12 @@ private:
     NativeMeshLibrary meshes_;
     NativeParticleSystem particles_;
 
-    // Uniform locations
     GLint uSkyTop_, uSkyMid_, uSkyHorizon_, uSunColor_, uSunPos_, uAspect_, uSkyRain_, uSkyBlackout_, uSkyTime_;
-    GLint uMvp_, uModel_, uTintColor_, uMatType_, uCamPos_, uSunDir_, uFogColor_, uFogDensity_;
+    GLint uMvp_, uModel_, uTintColor_, uMatType_, uUseTextures_;
+    GLint uAlbedoTex_, uNormalTex_, uPbrTex_, uSideAlbedoTex_, uSideNormalTex_, uSidePbrTex_;
+    GLint uCamPos_, uSunDir_, uFogColor_, uFogDensity_;
     GLint uRoadScroll_, uRain_, uBlackout_, uPlayerPos_, uThrusterColor_;
-    GLint uWinLit_, uWinDark_, uAsphalt_, uSidewalk_, uCurb_, uLane_;
+    GLint uWinLit_, uAsphalt_, uSidewalk_, uCurb_, uLane_;
     GLint uExtractScene_, uBlurTex_, uBlurDir_;
     GLint uCompScene_, uCompBloom_, uCompBloomStr_, uCompSpeedWarp_, uCompFlash_;
 
@@ -405,6 +454,14 @@ private:
         uModel_ = glGetUniformLocation(worldProg_, "uModel");
         uTintColor_ = glGetUniformLocation(worldProg_, "uTintColor");
         uMatType_ = glGetUniformLocation(worldProg_, "uMatType");
+        uUseTextures_ = glGetUniformLocation(worldProg_, "uUseTextures");
+        uAlbedoTex_ = glGetUniformLocation(worldProg_, "uAlbedoTex");
+        uNormalTex_ = glGetUniformLocation(worldProg_, "uNormalTex");
+        uPbrTex_ = glGetUniformLocation(worldProg_, "uPbrTex");
+        uSideAlbedoTex_ = glGetUniformLocation(worldProg_, "uSideAlbedoTex");
+        uSideNormalTex_ = glGetUniformLocation(worldProg_, "uSideNormalTex");
+        uSidePbrTex_ = glGetUniformLocation(worldProg_, "uSidePbrTex");
+
         uCamPos_ = glGetUniformLocation(worldProg_, "uCamPos");
         uSunDir_ = glGetUniformLocation(worldProg_, "uSunDir");
         uFogColor_ = glGetUniformLocation(worldProg_, "uFogColor");
@@ -415,7 +472,6 @@ private:
         uPlayerPos_ = glGetUniformLocation(worldProg_, "uPlayerPos");
         uThrusterColor_ = glGetUniformLocation(worldProg_, "uThrusterColor");
         uWinLit_ = glGetUniformLocation(worldProg_, "uWindowLitColor");
-        uWinDark_ = glGetUniformLocation(worldProg_, "uWindowDarkColor");
         uAsphalt_ = glGetUniformLocation(worldProg_, "uAsphaltColor");
         uSidewalk_ = glGetUniformLocation(worldProg_, "uSidewalkColor");
         uCurb_ = glGetUniformLocation(worldProg_, "uCurbColor");
@@ -429,6 +485,36 @@ private:
         uCompBloomStr_ = glGetUniformLocation(compositeProg_, "uBloomStrength");
         uCompSpeedWarp_ = glGetUniformLocation(compositeProg_, "uSpeedWarp");
         uCompFlash_ = glGetUniformLocation(compositeProg_, "uFlashColor");
+    }
+
+    void bindPrimaryPbrSlot(int slot) {
+        if (!texturesReady_ || slot < 0 || slot >= kTexSlots) return;
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, texAlbedo_[slot]);
+        glActiveTexture(GL_TEXTURE1);
+        glBindTexture(GL_TEXTURE_2D, texNormal_[slot]);
+        glActiveTexture(GL_TEXTURE2);
+        glBindTexture(GL_TEXTURE_2D, texPbr_[slot]);
+    }
+
+    void bindSecondaryPbrSlot(int slot) {
+        if (!texturesReady_ || slot < 0 || slot >= kTexSlots) return;
+        glActiveTexture(GL_TEXTURE3);
+        glBindTexture(GL_TEXTURE_2D, texAlbedo_[slot]);
+        glActiveTexture(GL_TEXTURE4);
+        glBindTexture(GL_TEXTURE_2D, texNormal_[slot]);
+        glActiveTexture(GL_TEXTURE5);
+        glBindTexture(GL_TEXTURE_2D, texPbr_[slot]);
+    }
+
+    void destroyTextures() {
+        glDeleteTextures(kTexSlots, texAlbedo_);
+        glDeleteTextures(kTexSlots, texNormal_);
+        glDeleteTextures(kTexSlots, texPbr_);
+        std::memset(texAlbedo_, 0, sizeof(texAlbedo_));
+        std::memset(texNormal_, 0, sizeof(texNormal_));
+        std::memset(texPbr_, 0, sizeof(texPbr_));
+        texturesReady_ = false;
     }
 
     void destroyPostFbos() {
@@ -447,7 +533,6 @@ private:
         bloomW_ = std::max(64, viewW_ / 4);
         bloomH_ = std::max(64, viewH_ / 4);
 
-        // Main offscreen Scene FBO
         glGenFramebuffers(1, &sceneFbo_);
         glBindFramebuffer(GL_FRAMEBUFFER, sceneFbo_);
 
@@ -467,7 +552,6 @@ private:
 
         bool ok = (glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE);
 
-        // Quarter-res ping-pong Bloom FBOs
         glGenFramebuffers(2, bloomFbo_);
         glGenTextures(2, bloomTex_);
         for (int i = 0; i < 2; ++i) {
@@ -517,7 +601,6 @@ private:
     ) {
         bool blinkHide = (invulnTimer > 0.0f) && !turbo && ((static_cast<int>(time * 16.0f) % 2) == 0);
 
-        // Soft 3D ground contact shadow
         float shScale = std::clamp(1.0f - py * 0.35f, 0.4f, 1.0f);
         drawMesh(meshes_.octaSphere, trsBox(px, 0.015f, pz, 0.54f * shScale, 0.01f, 0.88f * shScale), 3, 0x77000000);
 
@@ -531,7 +614,6 @@ private:
                           mul(Mat4::rotateX(pitch * 35.0f), Mat4::scale(0.88f, 0.88f * sy, 0.94f))));
             drawMesh(meshes_.hoverCrafts[craftStyle], craftM, 4, 0xFFFFFFFF);
 
-            // Pulsing glowing dual plasma thruster cones
             float flameLen = (turbo ? 0.82f : 0.36f) * (0.86f + 0.14f * std::sin(time * 40.0f));
             int flameCol = turbo ? 0xFFFF9F1C : thrusterHex;
             for (float nx : {-0.082f, 0.082f}) {
@@ -543,45 +625,42 @@ private:
             }
         }
 
-        // Translucent geodesic Energy Shield / Turbo Forcefield Dome
         if (shielded || turbo) {
             int domeCol = turbo ? 0x46FF9F1C : 0x4438BDF8;
             Mat4 dm = mul(Mat4::translate(px, py + 0.28f, pz),
                       mul(Mat4::rotateY(time * 55.0f), Mat4::scale(0.88f, 0.64f, 1.22f)));
-            drawMesh(meshes_.octaSphere, dm, 4, domeCol);
+            drawMesh(meshes_.octaSphere, dm, 5, domeCol);
         }
     }
 
     void drawLandmark(int cityId, const int* pal, float time) {
         float lz = -78.0f;
-        if (cityId == 0) { // ISTANBUL
+        if (cityId == 0) {
             drawMesh(meshes_.cylinder, trsBox(-3.2f, 0.0f, lz, 2.3f, 11.8f, 2.3f), 0, pal[5]);
             drawMesh(meshes_.pyramid, trsBox(-3.2f, 11.8f, lz, 2.7f, 4.5f, 2.7f), 0, pal[9]);
             drawMesh(meshes_.octaSphere, trsBox(-3.2f, 16.5f, lz, 0.6f, 0.6f, 0.6f), 3, 0xFFFFE59E);
-            // Bosphorus Bridge twin red towers + lit roadway
             drawMesh(meshes_.unitBox, trsBox(-14.0f, 0.0f, lz - 6.0f, 1.15f, 12.5f, 1.15f), 0, pal[12]);
             drawMesh(meshes_.unitBox, trsBox(14.0f, 0.0f, lz - 6.0f, 1.15f, 12.5f, 1.15f), 0, pal[12]);
             drawMesh(meshes_.unitBox, trsBox(0.0f, 3.8f, lz - 6.0f, 38.0f, 0.55f, 1.0f), 0, pal[5]);
             drawMesh(meshes_.unitBox, trsBox(0.0f, 4.3f, lz - 5.5f, 36.0f, 0.16f, 0.2f), 3, 0xFFFFE59E);
-        } else if (cityId == 1) { // TOKYO
+        } else if (cityId == 1) {
             drawMesh(meshes_.pyramid, trsBox(1.8f, 0.0f, lz, 5.5f, 18.0f, 5.5f), 0, pal[12]);
             drawMesh(meshes_.unitBox, trsBox(1.8f, 7.6f, lz, 3.3f, 0.9f, 3.3f), 3, 0xFFF4F6FA);
             drawMesh(meshes_.octaSphere, trsBox(1.8f, 18.2f, lz, 0.7f, 0.7f, 0.7f), 3, 0xFFFF595E);
-            // Animated 3D Shinkansen bullet train gliding across viaduct!
             float trainX = std::fmod(time * 16.5f, 56.0f) - 28.0f;
             drawMesh(meshes_.unitBox, trsBox(0.0f, 3.2f, lz + 6.0f, 54.0f, 0.6f, 1.1f), 0, pal[5]);
             drawMesh(meshes_.unitBox, trsBox(trainX, 3.85f, lz + 6.0f, 10.5f, 0.95f, 0.95f), 3, 0xFFF8FAFC);
-        } else if (cityId == 2) { // PARIS
+        } else if (cityId == 2) {
             drawMesh(meshes_.pyramid, trsBox(0.0f, 0.0f, lz, 7.4f, 19.8f, 7.4f), 0, pal[5]);
             drawMesh(meshes_.unitBox, trsBox(0.0f, 6.2f, lz, 5.3f, 0.65f, 5.3f), 0, pal[4]);
             drawMesh(meshes_.unitBox, trsBox(0.0f, 11.4f, lz, 3.1f, 0.55f, 3.1f), 0, pal[4]);
             drawMesh(meshes_.octaSphere, trsBox(0.0f, 20.0f, lz, 0.95f, 0.95f, 0.95f), 3, 0xFFFFE59E);
-        } else if (cityId == 3) { // NEW YORK
+        } else if (cityId == 3) {
             drawMesh(meshes_.unitBox, trsBox(-1.6f, 0.0f, lz, 5.8f, 12.6f, 5.8f), 1, pal[5]);
             drawMesh(meshes_.unitBox, trsBox(-1.6f, 12.6f, lz, 3.8f, 4.3f, 3.8f), 1, pal[4]);
             drawMesh(meshes_.cylinder, trsBox(-1.6f, 16.9f, lz, 0.55f, 4.5f, 0.55f), 3, 0xFFFFE59E);
             drawMesh(meshes_.unitBox, trsBox(7.6f, 0.0f, lz - 4.0f, 4.5f, 15.0f, 4.5f), 1, pal[4]);
-        } else { // CAIRO
+        } else {
             drawMesh(meshes_.pyramid, trsBox(-10.8f, 0.0f, lz - 2.0f, 11.8f, 8.4f, 11.8f), 0, pal[4]);
             drawMesh(meshes_.pyramid, trsBox(1.5f, 0.0f, lz - 5.0f, 16.8f, 12.8f, 16.8f), 0, pal[4]);
             drawMesh(meshes_.pyramid, trsBox(13.8f, 0.0f, lz, 10.0f, 7.2f, 10.0f), 0, pal[5]);
@@ -602,7 +681,6 @@ private:
             drawMesh(meshes_.octaSphere, m, 3, p.colorArgb);
         }
 
-        // Dense 3D diagonal rain streaks during RAIN_STORM
         if (rain > 0.06f) {
             int drops = (quality == 0) ? 18 : ((quality == 1) ? 40 : 72);
             int alpha = std::clamp(static_cast<int>(rain * 185.0f), 0, 200);
@@ -623,7 +701,6 @@ private:
         glDisable(GL_DEPTH_TEST);
         glDisable(GL_BLEND);
 
-        // Pass A: Extract bright glowing pixels into quarter-res bloomFbo_[0]
         glBindFramebuffer(GL_FRAMEBUFFER, bloomFbo_[0]);
         glViewport(0, 0, bloomW_, bloomH_);
         glUseProgram(bloomExtractProg_);
@@ -632,24 +709,21 @@ private:
         glUniform1i(uExtractScene_, 0);
         drawFullscreenQuad();
 
-        // Pass B: Separable Gaussian Blur (Horizontal + Vertical, 1 or 2 passes)
         glUseProgram(blurProg_);
         glUniform1i(uBlurTex_, 0);
         int iters = twoIterations ? 2 : 1;
         for (int i = 0; i < iters; ++i) {
-            // Horizontal: 0 -> 1
             glBindFramebuffer(GL_FRAMEBUFFER, bloomFbo_[1]);
             glBindTexture(GL_TEXTURE_2D, bloomTex_[0]);
             glUniform2f(uBlurDir_, 1.5f / static_cast<float>(bloomW_), 0.0f);
             drawFullscreenQuad();
-            // Vertical: 1 -> 0
+
             glBindFramebuffer(GL_FRAMEBUFFER, bloomFbo_[0]);
             glBindTexture(GL_TEXTURE_2D, bloomTex_[1]);
             glUniform2f(uBlurDir_, 0.0f, 1.5f / static_cast<float>(bloomH_));
             drawFullscreenQuad();
         }
 
-        // Pass C: Final Screen Composite with ACES Filmic Tone Mapping + HDR Bloom + Speed Chromatic Warp!
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         glViewport(0, 0, viewW_, viewH_);
         glUseProgram(compositeProg_);

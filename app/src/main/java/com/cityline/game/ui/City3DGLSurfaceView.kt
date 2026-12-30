@@ -35,6 +35,7 @@ class City3DGLSurfaceView(
         setEGLConfigChooser(8, 8, 8, 8, 16, 0)
         preserveEGLContextOnPause = true
         renderer = City3DRenderer(
+            context = context.applicationContext,
             engine = engine,
             onHudSnapshot = { snap -> post { onHudUpdated(snap) } }
         )

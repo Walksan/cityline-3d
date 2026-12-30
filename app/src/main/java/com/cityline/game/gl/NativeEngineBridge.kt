@@ -1,9 +1,7 @@
 package com.cityline.game.gl
 
-/**
- * JNI bridge to the native C++20 OpenGL ES 3.0 multi-pass HDR Bloom & 600-particle engine
- * compiled into libcityline_native.so.
- */
+import java.nio.ByteBuffer
+
 object NativeEngineBridge {
     init {
         System.loadLibrary("cityline_native")
@@ -20,6 +18,16 @@ object NativeEngineBridge {
 
     @JvmStatic
     external fun nativeSurfaceChanged(handle: Long, width: Int, height: Int)
+
+    @JvmStatic
+    external fun nativeUploadTexture(
+        handle: Long,
+        slot: Int,
+        channelKind: Int,
+        width: Int,
+        height: Int,
+        rgbaBuffer: ByteBuffer
+    )
 
     @JvmStatic
     external fun nativeEmitBurst(
