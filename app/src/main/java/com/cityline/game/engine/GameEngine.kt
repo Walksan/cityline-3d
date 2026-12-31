@@ -1,8 +1,10 @@
 package com.cityline.game.engine
 
+import com.cityline.game.model.AchievementId
 import com.cityline.game.model.ActivePowerUpStatus
 import com.cityline.game.model.ActiveRandomEvent
 import com.cityline.game.model.BorderGate
+import com.cityline.game.model.BossDroneState
 import com.cityline.game.model.CalloutKind
 import com.cityline.game.model.Cities
 import com.cityline.game.model.CityId
@@ -13,6 +15,7 @@ import com.cityline.game.model.GamePhase
 import com.cityline.game.model.GameSettings
 import com.cityline.game.model.HoverCraftModel
 import com.cityline.game.model.HudSnapshot
+import com.cityline.game.model.JumpRamp
 import com.cityline.game.model.MissionFactory
 import com.cityline.game.model.MissionKind
 import com.cityline.game.model.Obstacle
@@ -25,6 +28,8 @@ import com.cityline.game.model.PowerUpPickup
 import com.cityline.game.model.PowerUpType
 import com.cityline.game.model.ProjectedGateSign
 import com.cityline.game.model.RandomEventType
+import com.cityline.game.model.RunRecord
+import com.cityline.game.model.SkyRing
 import com.cityline.game.model.StreetBuilding
 import com.cityline.game.model.StreetProp
 import com.cityline.game.model.TrailPoint
@@ -45,9 +50,12 @@ import kotlin.random.Random
 
 /**
  * Pure-Kotlin 3D-space Hover-Craft City Runner Engine.
- * Features non-looping randomized city tours, 6 dynamic random street events,
- * hover-craft banking/pitch physics, jump + aero-skim + fast-drop,
- * upgrades, hangar crafts, missions, and urban transit puzzles.
+ * Supports:
+ * - 3D Hangar 360-degree live turntable showcase
+ * - 3D Launch Ramps & Aerial Sky-Ring combo chains
+ * - Boss Event: 3D Red-Blue Interceptor Patrol Drone with laser lock-on plasma mines
+ * - 7 Random Street Events & Non-Looping 5-City World Tour
+ * - Persistent Achievements & Top-5 Local Leaderboard
  */
 class GameEngine(
     private val random: Random = Random.Default,
@@ -61,6 +69,7 @@ class GameEngine(
 
         const val JUMP_VELOCITY = 5.85f
         const val BOOTS_JUMP_VELOCITY = 7.55f
+        const val RAMP_LAUNCH_VELOCITY = 8.45f
         const val FAST_DROP_VELOCITY = -16.0f
         const val GRAVITY = -16.8f
         const val SKIM_DURATION = 0.68f
@@ -80,6 +89,8 @@ class GameEngine(
 
     val player = PlayerState()
     val obstacles = mutableListOf<Obstacle>()
+    val jumpRamps = mutableListOf<JumpRamp>()
+    val skyRings = mutableListOf<SkyRing>()
     val coins = mutableListOf<Coin>()
     val powerUps = mutableListOf<PowerUpPickup>()
     val particles = mutableListOf<Particle>()
@@ -87,6 +98,16 @@ class GameEngine(
     val buildings = mutableListOf<StreetBuilding>()
     val streetProps = mutableListOf<StreetProp>()
     val treasureDrone = TreasureDrone()
+    val bossDrone = BossDroneState()
+
+    // Live 3D Hangar Showcase turntable state!
+    var hangarShowcaseActive: Boolean = false
+        private set
+    var hangarPreviewCraft: HoverCraftModel = HoverCraftModel.VORTEX
+        private set
+    var hangarYawDeg: Float = 28f
+        private set
+    private var hangarYawVel: Float = 0f
 
     var activeTransitGate: ActiveTransitGate? = null
         private set
@@ -99,7 +120,6 @@ class GameEngine(
     var activeCallout: WorldCallout? = null
         private set
 
-    // Screen-projected 3D gate sign positions updated by City3DRenderer each frame
     var projectedGateSigns: List<ProjectedGateSign> = emptyList()
     var liveFps: Int = 60
 
@@ -117,12 +137,17 @@ class GameEngine(
         private set
     var puzzlesSolved: Int = 0
         private set
+    var runSkyRingsPassed: Int = 0
+        private set
+    var runCloseCalls: Int = 0
+        private set
+    var runBossesEscaped: Int = 0
+        private set
     var citiesVisitedThisRun: Int = 1
         private set
     var isNewRecord: Boolean = false
         private set
 
-    // Smooth atmospheric modifiers driven by Random Events
     var rainIntensity: Float = 0f
         private set
     var blackoutIntensity: Float = 0f
@@ -130,7 +155,6 @@ class GameEngine(
     var tailwindIntensity: Float = 0f
         private set
 
-    // Non-looping shuffled city route!
     private var currentCityIdx = 0
     private var nextCityIdx = 0
     private var queuedNextCityIdx = 1
@@ -140,23 +164,17 @@ class GameEngine(
     private val cityBag = ArrayDeque<Int>()
 
     val currentPalette: CityPalette
-        get() = Cities.lerp(
-            Cities.byIndex(currentCityIdx),
-            Cities.byIndex(nextCityIdx),
-            cityBlend
-        )
+        get() = Cities.lerp(Cities.byIndex(currentCityIdx), Cities.byIndex(nextCityIdx), cityBlend)
     val currentCityId: CityId
         get() = Cities.byIndex(nextCityIdx).id
     val upcomingCityId: CityId
         get() = Cities.byIndex(queuedNextCityIdx).id
 
-    // Revive state
     private var revivesUsedThisRun = 0
     private var reviveCountdown = 5.0f
     private val currentReviveCost: Int
         get() = if (revivesUsedThisRun == 0) 40 else 80
 
-    // Juice
     var shakeIntensity: Float = 0f
         private set
     var screenFlashAlpha: Float = 0f
@@ -164,7 +182,6 @@ class GameEngine(
     var screenFlashColor: Int = 0xFFFFFFFF.toInt()
         private set
 
-    // Tutorial hints
     private var hasSteered = false
     private var hasJumped = false
     private var hasSlid = false
@@ -175,17 +192,16 @@ class GameEngine(
 
     private var missionDistanceCarry = 0f
 
-    // Spawners
     private var nextEntityId = 1L
     private var spawnAccumulator = 0f
     private var patternCooldown = 0f
     private var nextTransitGateDist = 140f
     private var nextBorderGateDist = 300f
-    private var nextRandomEventDist = 95f
+    private var nextRandomEventDist = 90f
     private var lastRandomEventType: RandomEventType? = null
-    private var powerUpCooldownM = 90f
+    private var powerUpCooldownM = 85f
+    private var rampCooldownM = 58f
     private var trailSampleTimer = 0f
-    private var thrusterEmitTimer = 0f
     private var roadworkToggle = false
 
     var onEvent: ((GameEvent) -> Unit)? = null
@@ -199,15 +215,36 @@ class GameEngine(
 
     fun loadProfile(loaded: PlayerProfile) {
         profile = loaded
+        hangarPreviewCraft = loaded.selectedCraft
     }
 
     fun applySettings(newSettings: GameSettings) {
         settings = newSettings
     }
 
-    fun canClaimDailyGift(currentEpochDay: Long): Boolean {
-        return currentEpochDay > profile.lastDailyGiftDay
+    // --- 3D Hangar Interactive Showcase Controls ---
+    fun setHangarShowcase(active: Boolean, previewCraft: HoverCraftModel = profile.selectedCraft) {
+        hangarShowcaseActive = active
+        hangarPreviewCraft = previewCraft
+        if (active) {
+            hangarYawVel = 0f
+        }
     }
+
+    fun setHangarPreviewCraft(craft: HoverCraftModel) {
+        hangarPreviewCraft = craft
+        hangarYawVel = 110f // Crisp showcase flourish spin when switching crafts!
+    }
+
+    fun spinHangarByDegrees(deltaDeg: Float) {
+        if (!hangarShowcaseActive) return
+        hangarYawDeg = (hangarYawDeg + deltaDeg) % 360f
+        hangarYawVel = (deltaDeg * 14f).coerceIn(-360f, 360f)
+    }
+
+    // --- Economy, Achievements & Daily Gift ---
+    fun canClaimDailyGift(currentEpochDay: Long): Boolean =
+        currentEpochDay > profile.lastDailyGiftDay
 
     fun claimDailyGift(currentEpochDay: Long): Boolean {
         if (!canClaimDailyGift(currentEpochDay)) return false
@@ -219,21 +256,30 @@ class GameEngine(
         return true
     }
 
+    fun claimAchievement(id: AchievementId): Boolean {
+        if (!profile.isAchievementUnlocked(id) || id in profile.claimedAchievements) return false
+        profile = profile.copy(
+            walletCoins = profile.walletCoins + id.rewardCoins,
+            claimedAchievements = profile.claimedAchievements + id
+        )
+        onProfileChanged?.invoke(profile)
+        onEvent?.invoke(GameEvent.ACHIEVEMENT_CLAIMED)
+        return true
+    }
+
     fun purchaseUpgrade(id: UpgradeId): Boolean {
         val currentLvl = profile.upgrades[id] ?: 1
         if (currentLvl >= id.maxLevel) return false
         val cost = id.costForNextLevel(currentLvl)
         if (profile.walletCoins < cost) return false
-        val updatedUpgrades = profile.upgrades.toMutableMap().apply { put(id, currentLvl + 1) }
-        profile = profile.copy(
-            walletCoins = profile.walletCoins - cost,
-            upgrades = updatedUpgrades
-        )
+        val updated = profile.upgrades.toMutableMap().apply { put(id, currentLvl + 1) }
+        profile = profile.copy(walletCoins = profile.walletCoins - cost, upgrades = updated)
         onProfileChanged?.invoke(profile)
         return true
     }
 
     fun selectOrPurchaseCraft(craft: HoverCraftModel): Boolean {
+        hangarPreviewCraft = craft
         if (craft in profile.unlockedCrafts) {
             profile = profile.copy(selectedCraft = craft)
             onProfileChanged?.invoke(profile)
@@ -250,6 +296,8 @@ class GameEngine(
     }
 
     fun startNewRun(startCity: CityId? = null) {
+        hangarShowcaseActive = false
+        hangarPreviewCraft = profile.selectedCraft
         phase = GamePhase.PLAYING
         player.x = 0f
         player.targetX = 0f
@@ -267,13 +315,18 @@ class GameEngine(
         player.bootsTimer = 0f
         player.score2xTimer = 0f
         player.turboTimer = 0f
+        player.airRingCombo = 0
 
         obstacles.clear()
+        jumpRamps.clear()
+        skyRings.clear()
         coins.clear()
         powerUps.clear()
         particles.clear()
         trail.clear()
         treasureDrone.active = false
+        bossDrone.active = false
+        bossDrone.lockTimer = 0f
 
         activeTransitGate = null
         activeBorderGate = null
@@ -292,11 +345,13 @@ class GameEngine(
         score = 0f
         runCoins = 0
         puzzlesSolved = 0
+        runSkyRingsPassed = 0
+        runCloseCalls = 0
+        runBossesEscaped = 0
         citiesVisitedThisRun = 1
         revivesUsedThisRun = 0
         isNewRecord = false
 
-        // Non-looping dynamic city route! Start at chosen city (or Istanbul on first run, randomized thereafter)
         val startIdx = startCity?.ordinal ?: random.nextInt(Cities.ALL.size)
         currentCityIdx = startIdx
         nextCityIdx = startIdx
@@ -308,8 +363,9 @@ class GameEngine(
         currentLegLength = 285f + random.nextFloat() * 55f
         nextTransitGateDist = 125f + random.nextFloat() * 35f
         nextBorderGateDist = currentLegLength
-        nextRandomEventDist = 75f + random.nextFloat() * 40f
+        nextRandomEventDist = 72f + random.nextFloat() * 35f
         powerUpCooldownM = 75f
+        rampCooldownM = 50f
 
         shakeIntensity = 0f
         screenFlashAlpha = 0f
@@ -325,9 +381,12 @@ class GameEngine(
         if (phase == GamePhase.REVIVE_OFFER) finalizeRunStats()
         phase = GamePhase.TITLE
         obstacles.clear()
+        jumpRamps.clear()
+        skyRings.clear()
         coins.clear()
         powerUps.clear()
         treasureDrone.active = false
+        bossDrone.active = false
         activeTransitGate = null
         activeBorderGate = null
         activeBorderPuzzle = null
@@ -378,7 +437,6 @@ class GameEngine(
         if (player.isGrounded) {
             player.slideTimer = SKIM_DURATION
             onEvent?.invoke(GameEvent.SLIDE)
-            spawnDustBurst(player.x, 0.05f, PerspectiveProjector.PLAYER_Z, 5)
         } else {
             player.vy = FAST_DROP_VELOCITY
             slideQueuedOnLand = true
@@ -395,7 +453,18 @@ class GameEngine(
         advanceMission(MissionKind.JUMP_COUNT, 1)
         if (player.hasBoots) score += 20 * effectiveMultiplier()
         onEvent?.invoke(GameEvent.JUMP)
-        spawnThrusterBurst(player.x, 0.12f, PerspectiveProjector.PLAYER_Z, 8)
+    }
+
+    private fun launchFromRamp() {
+        player.slideTimer = 0f
+        player.vy = RAMP_LAUNCH_VELOCITY
+        player.isGrounded = false
+        player.airRingCombo = 0
+        jumpBufferTimer = 0f
+        shakeIntensity = 0.28f
+        score += 45 * effectiveMultiplier()
+        showCallout(CalloutKind.RAMP_LAUNCH, "")
+        onEvent?.invoke(GameEvent.RAMP_LAUNCH)
     }
 
     fun onBorderPuzzleTap(index: Int) {
@@ -417,9 +486,7 @@ class GameEngine(
     fun acceptRevive(): Boolean {
         if (phase != GamePhase.REVIVE_OFFER) return false
         val cost = currentReviveCost
-        val totalAvailable = profile.walletCoins + runCoins
-        if (totalAvailable < cost) return false
-
+        if (profile.walletCoins + runCoins < cost) return false
         if (runCoins >= cost) {
             runCoins -= cost
         } else {
@@ -428,7 +495,6 @@ class GameEngine(
             profile = profile.copy(walletCoins = (profile.walletCoins - fromWallet).coerceAtLeast(0))
             onProfileChanged?.invoke(profile)
         }
-
         revivesUsedThisRun++
         phase = GamePhase.PLAYING
         player.invulnerableTimer = 2.4f
@@ -454,11 +520,8 @@ class GameEngine(
 
         shakeIntensity = (shakeIntensity - dt * 2.5f).coerceAtLeast(0f)
         screenFlashAlpha = (screenFlashAlpha - dt * 2.4f).coerceAtLeast(0f)
-        if (cityBlend < 1f) {
-            cityBlend = (cityBlend + dt * 0.45f).coerceAtMost(1f)
-        }
+        if (cityBlend < 1f) cityBlend = (cityBlend + dt * 0.45f).coerceAtMost(1f)
 
-        // Smooth atmospheric transitions for active random events
         val evType = activeRandomEvent?.type
         val targetRain = if (evType == RandomEventType.RAIN_STORM) 1f else 0f
         val targetBlackout = if (evType == RandomEventType.CITY_BLACKOUT) 1f else 0f
@@ -477,16 +540,27 @@ class GameEngine(
             GamePhase.PLAYING -> updatePlaying(dt)
             GamePhase.BORDER_PUZZLE -> updateBorderPuzzle(dt)
             GamePhase.REVIVE_OFFER -> {
-                updateParticles(dt, 0f)
                 reviveCountdown = (reviveCountdown - dt).coerceAtLeast(0f)
                 if (reviveCountdown <= 0f) declineRevive()
             }
-            GamePhase.PAUSED -> Unit
-            GamePhase.GAME_OVER -> updateParticles(dt, 0f)
+            GamePhase.PAUSED, GamePhase.GAME_OVER -> Unit
         }
     }
 
     private fun updateTitleAmbient(dt: Float) {
+        if (hangarShowcaseActive) {
+            // Smooth 360° interactive turntable inertia + gentle auto-orbit
+            val idleSpin = 22f
+            hangarYawVel *= (1f - min(1f, dt * 4.2f))
+            val angularSpeed = if (abs(hangarYawVel) > 6f) hangarYawVel else idleSpin
+            hangarYawDeg = (hangarYawDeg + angularSpeed * dt) % 360f
+            player.hoverPhase += dt * 3.8f
+            player.x = 0f
+            player.bankAngle = 0f
+            player.pitchAngle = 0f
+            updateCityScenery(dt, 4.5f)
+            return
+        }
         val ambientSpeed = 12.5f
         roadScroll += ambientSpeed * dt
         player.hoverPhase += dt * 4.2f
@@ -494,7 +568,6 @@ class GameEngine(
         player.bankAngle = cos(worldTime * 0.65f) * 0.35f
         player.pitchAngle = sin(worldTime * 1.4f) * 0.04f
         updateCityScenery(dt, ambientSpeed)
-        updateParticles(dt, ambientSpeed)
     }
 
     private fun updatePlaying(dt: Float) {
@@ -505,12 +578,14 @@ class GameEngine(
         if (player.invulnerableTimer > 0f) player.invulnerableTimer = (player.invulnerableTimer - dt).coerceAtLeast(0f)
         if (player.slideTimer > 0f) player.slideTimer = (player.slideTimer - dt).coerceAtLeast(0f)
 
-        // Update active random event timer & effects
         updateRandomEvent(dt)
 
-        val baseTarget = (BASE_SPEED + distanceMeters * 0.0115f + citiesVisitedThisRun * 0.7f)
-            .coerceAtMost(MAX_SPEED)
-        val eventSpeedMul = if (activeRandomEvent?.type == RandomEventType.TAILWIND_SURGE) 1.22f else 1f
+        val baseTarget = (BASE_SPEED + distanceMeters * 0.0115f + citiesVisitedThisRun * 0.7f).coerceAtMost(MAX_SPEED)
+        val eventSpeedMul = when (activeRandomEvent?.type) {
+            RandomEventType.TAILWIND_SURGE -> 1.22f
+            RandomEventType.DRONE_PURSUIT -> 1.12f
+            else -> 1f
+        }
         val targetSpeed = (if (player.hasTurbo) baseTarget * 1.46f else baseTarget) * eventSpeedMul
         speed += (targetSpeed - speed) * min(1f, dt * 3.0f)
 
@@ -529,7 +604,7 @@ class GameEngine(
             advanceMission(MissionKind.RUN_DISTANCE, whole)
         }
 
-        // Crosswind nudge during Rain Storm (adds tactile unpredictability!)
+        // Crosswind nudge during Rain Storm
         activeRandomEvent?.let { ev ->
             if (ev.type == RandomEventType.RAIN_STORM) {
                 val gust = ev.windDirection * 0.24f * (0.6f + 0.4f * sin(worldTime * 3.2f))
@@ -537,14 +612,13 @@ class GameEngine(
             }
         }
 
-        // Smooth hover-craft lateral steering & realistic roll banking
         val prevX = player.x
         player.x += (player.targetX - player.x) * min(1f, dt * 21f)
         player.vx = if (dt > 0.0001f) (player.x - prevX) / dt else 0f
         val desiredBank = ((player.targetX - player.x) * 2.8f + player.vx * 0.20f).coerceIn(-1f, 1f)
         player.bankAngle += (desiredBank - player.bankAngle) * min(1f, dt * 13f)
 
-        // Vertical hover-jump / fast-drop physics
+        // Vertical jump / ramp-soar / fast-drop physics
         val gravity = if (activeRandomEvent?.type == RandomEventType.TAILWIND_SURGE) GRAVITY * 0.68f else GRAVITY
         if (jumpBufferTimer > 0f) jumpBufferTimer = (jumpBufferTimer - dt).coerceAtLeast(0f)
         if (!player.isGrounded) {
@@ -554,8 +628,8 @@ class GameEngine(
                 player.y = 0f
                 player.vy = 0f
                 player.isGrounded = true
+                player.airRingCombo = 0
                 onEvent?.invoke(GameEvent.LAND)
-                spawnDustBurst(player.x, 0.04f, PerspectiveProjector.PLAYER_Z, 5)
                 if (slideQueuedOnLand) {
                     slideQueuedOnLand = false
                     player.slideTimer = SKIM_DURATION
@@ -568,35 +642,12 @@ class GameEngine(
             player.hoverPhase += dt * (4.5f + speed * 0.14f)
         }
 
-        // Dynamic hover-craft pitch (nose up on climb, nose down on dive/skim)
         val desiredPitch = when {
-            !player.isGrounded -> (player.vy * 0.055f).coerceIn(-0.42f, 0.36f)
+            !player.isGrounded -> (player.vy * 0.055f).coerceIn(-0.42f, 0.38f)
             player.isSliding -> -0.18f
             else -> 0.02f * sin(player.hoverPhase)
         }
         player.pitchAngle += (desiredPitch - player.pitchAngle) * min(1f, dt * 14f)
-
-        // Thruster exhaust particles & aero ribbon
-        thrusterEmitTimer += dt
-        if (thrusterEmitTimer >= 0.04f) {
-            thrusterEmitTimer = 0f
-            val craft = profile.selectedCraft
-            particles.add(
-                Particle(
-                    x = player.x + (random.nextFloat() - 0.5f) * 0.12f,
-                    y = player.y + if (player.isSliding) 0.10f else 0.19f,
-                    z = PerspectiveProjector.PLAYER_Z - 0.36f,
-                    vx = (random.nextFloat() - 0.5f) * 0.35f,
-                    vy = (random.nextFloat() - 0.5f) * 0.25f,
-                    vz = -4.5f,
-                    size = if (player.hasTurbo) 0.09f else 0.055f,
-                    color = if (player.hasTurbo) 0xFFFF9F1C.toInt() else craft.thrusterColor,
-                    life = 0f,
-                    maxLife = 0.22f,
-                    shape = ParticleShape.THRUSTER
-                )
-            )
-        }
 
         trailSampleTimer += dt
         if (trailSampleTimer >= 0.026f) {
@@ -612,18 +663,19 @@ class GameEngine(
 
         updateCityScenery(dt, speed)
         updateSpawning(dz, distDelta)
+        updateRampsAndSkyRings(dz)
         updateObstacles(dt, dz)
         updateCoins(dt, dz)
         updatePowerUps(dz)
         updateTransitGate(dz)
         updateBorderGate(dt, dz)
-        updateParticles(dt, speed * 0.38f)
     }
 
     private fun updateRandomEvent(dt: Float) {
         val current = activeRandomEvent
         if (current != null) {
             val rem = current.remainingSec - dt
+
             if (current.type == RandomEventType.TREASURE_DRONE) {
                 treasureDrone.active = true
                 treasureDrone.x = sin(worldTime * 2.4f) * 0.68f
@@ -632,46 +684,88 @@ class GameEngine(
                 treasureDrone.dropTimer -= dt
                 if (treasureDrone.dropTimer <= 0f) {
                     treasureDrone.dropTimer = 0.26f
-                    coins.add(
-                        Coin(
-                            id = nextEntityId++,
-                            x = treasureDrone.x,
-                            y = 0.32f,
-                            z = treasureDrone.z,
-                            phase = worldTime,
-                            value = 2
+                    coins.add(Coin(nextEntityId++, treasureDrone.x, 0.32f, treasureDrone.z, phase = worldTime, value = 2))
+                }
+            } else if (current.type == RandomEventType.DRONE_PURSUIT) {
+                // BOSS EVENT: 3D Interceptor Patrol Drone tracking, locking laser, and dropping plasma mines!
+                bossDrone.active = true
+                bossDrone.z = 12.2f + sin(worldTime * 1.8f) * 1.1f
+                bossDrone.y = 2.05f + sin(worldTime * 4.5f) * 0.14f
+
+                if (bossDrone.lockTimer > 0f) {
+                    // Locked onto lane with red laser reticle telegraph -> glide cleanly toward targetLaneX
+                    bossDrone.x += (bossDrone.targetLaneX - bossDrone.x) * min(1f, dt * 8f)
+                    bossDrone.lockTimer -= dt
+                    if (bossDrone.lockTimer <= 0f) {
+                        // Drop glowing plasma hazard mine onto that lane!
+                        obstacles.add(
+                            Obstacle(
+                                id = nextEntityId++,
+                                kind = ObstacleKind.LASER_MINE,
+                                x = bossDrone.targetLaneX,
+                                z = bossDrone.z + 1.5f,
+                                halfWidth = 0.26f,
+                                height = 0.42f,
+                                depth = 0.46f
+                            )
                         )
-                    )
+                        shakeIntensity = 0.22f
+                        onEvent?.invoke(GameEvent.BOSS_LOCK_FIRE)
+                        bossDrone.attackCooldown = 1.25f
+                    }
+                } else {
+                    // Pursue player laterally until ready to lock on
+                    bossDrone.x += (player.x - bossDrone.x) * min(1f, dt * 3.4f)
+                    bossDrone.attackCooldown -= dt
+                    if (bossDrone.attackCooldown <= 0f && rem > 1.2f) {
+                        bossDrone.targetLaneX = player.x.coerceIn(-0.66f, 0.66f)
+                        bossDrone.lockTimer = 0.78f
+                    }
                 }
             }
 
             if (rem <= 0f) {
-                // Event survived! Reward the player
                 val finishedType = current.type
                 activeRandomEvent = null
                 treasureDrone.active = false
+                bossDrone.active = false
+                bossDrone.lockTimer = 0f
                 advanceMission(MissionKind.SURVIVE_EVENTS, 1)
-                val bonus = 150 * effectiveMultiplier()
-                score += bonus
-                if (finishedType == RandomEventType.ROADWORK_GAUNTLET) {
+
+                if (finishedType == RandomEventType.DRONE_PURSUIT) {
+                    runBossesEscaped++
+                    val bossBonus = 400 * effectiveMultiplier()
+                    score += bossBonus
+                    runCoins += 35
+                    advanceMission(MissionKind.COLLECT_COINS, 35)
                     player.shieldCount = (player.shieldCount + 1).coerceAtMost(2)
+                    screenFlashColor = 0xFFFFD166.toInt()
+                    screenFlashAlpha = 0.36f
+                    showCallout(CalloutKind.BOSS_ESCAPED, "+$bossBonus")
+                    onEvent?.invoke(GameEvent.BOSS_ESCAPED)
+                } else {
+                    val bonus = 150 * effectiveMultiplier()
+                    score += bonus
+                    if (finishedType == RandomEventType.ROADWORK_GAUNTLET) {
+                        player.shieldCount = (player.shieldCount + 1).coerceAtMost(2)
+                    }
+                    showCallout(CalloutKind.EVENT_CLEARED, "+$bonus")
+                    onEvent?.invoke(GameEvent.RANDOM_EVENT_CLEAR)
                 }
-                showCallout(CalloutKind.EVENT_CLEARED, "+$bonus")
-                onEvent?.invoke(GameEvent.RANDOM_EVENT_CLEAR)
-                nextRandomEventDist = distanceMeters + 110f + random.nextFloat() * 65f
+                nextRandomEventDist = distanceMeters + 105f + random.nextFloat() * 60f
             } else {
                 activeRandomEvent = current.copy(remainingSec = rem)
             }
             return
         }
 
-        // Trigger a fresh random event unpredictably when no gate is blocking
         if (distanceMeters >= nextRandomEventDist && activeBorderGate == null && activeTransitGate == null) {
             val candidates = RandomEventType.entries.filter { it != lastRandomEventType }
             val chosen = candidates.random(random)
             lastRandomEventType = chosen
             val dur = when (chosen) {
                 RandomEventType.TREASURE_DRONE -> 9.0f
+                RandomEventType.DRONE_PURSUIT -> 13.0f
                 RandomEventType.ROADWORK_GAUNTLET -> 10.5f
                 else -> 11.5f
             }
@@ -680,9 +774,61 @@ class GameEngine(
             if (chosen == RandomEventType.TREASURE_DRONE) {
                 treasureDrone.active = true
                 treasureDrone.dropTimer = 0.2f
+            } else if (chosen == RandomEventType.DRONE_PURSUIT) {
+                bossDrone.active = true
+                bossDrone.x = 0f
+                bossDrone.attackCooldown = 1.2f
+                bossDrone.lockTimer = 0f
             }
             showCallout(CalloutKind.EVENT_STARTED, chosen.name)
             onEvent?.invoke(GameEvent.RANDOM_EVENT_START)
+        }
+    }
+
+    private fun updateRampsAndSkyRings(dz: Float) {
+        val playerZ = PerspectiveProjector.PLAYER_Z
+
+        val rampIter = jumpRamps.iterator()
+        while (rampIter.hasNext()) {
+            val r = rampIter.next()
+            r.z -= dz
+            if (r.z < -3.0f) {
+                rampIter.remove()
+                continue
+            }
+            if (!r.triggered && abs(r.z - playerZ) < (r.length * 0.42f) && abs(player.x - r.x) < (r.halfWidth + PLAYER_HALF_WIDTH)) {
+                if (player.y < 0.55f) {
+                    r.triggered = true
+                    launchFromRamp()
+                }
+            }
+        }
+
+        val ringIter = skyRings.iterator()
+        while (ringIter.hasNext()) {
+            val ring = ringIter.next()
+            ring.z -= dz
+            if (ring.z < -2.0f || ring.collected) {
+                ringIter.remove()
+                continue
+            }
+            if (abs(ring.z - playerZ) < 0.95f) {
+                val dx = abs(player.x - ring.x)
+                val dy = abs((player.y + 0.30f) - ring.y)
+                if (dx < ring.radius + 0.16f && dy < ring.radius + 0.22f) {
+                    ring.collected = true
+                    player.airRingCombo++
+                    runSkyRingsPassed++
+                    advanceMission(MissionKind.PASS_SKY_RINGS, 1)
+                    val bonus = 60 * player.airRingCombo * effectiveMultiplier()
+                    score += bonus
+                    runCoins += 5
+                    advanceMission(MissionKind.COLLECT_COINS, 5)
+                    showCallout(CalloutKind.SKY_RING_COMBO, "×${player.airRingCombo}  +$bonus")
+                    onEvent?.invoke(GameEvent.SKY_RING_PASSED)
+                    ringIter.remove()
+                }
+            }
         }
     }
 
@@ -694,7 +840,6 @@ class GameEngine(
         val slowDt = dt * 0.07f
         roadScroll += speed * slowDt
         updateCityScenery(slowDt, speed)
-        updateParticles(dt * 0.35f, speed * 0.06f)
 
         val nextFlash = (puzzle.errorFlashTimer - dt).coerceAtLeast(0f)
         val updated = if (puzzle.isPreviewingSignal) {
@@ -719,7 +864,6 @@ class GameEngine(
             gate.openProgress = 0.01f
         }
 
-        // Advance to the dynamically selected next city & pick a fresh non-looping destination!
         currentCityIdx = nextCityIdx
         nextCityIdx = queuedNextCityIdx
         queuedNextCityIdx = drawNextCityIndex(current = nextCityIdx)
@@ -749,7 +893,6 @@ class GameEngine(
             screenFlashColor = 0xFFFFD166.toInt()
             screenFlashAlpha = 0.35f
             showCallout(CalloutKind.CITY_ARRIVED, puzzle?.nextCity?.code.orEmpty())
-            spawnConfettiBurst(gate?.z ?: (PerspectiveProjector.PLAYER_Z + 5f))
             onEvent?.invoke(GameEvent.PUZZLE_SUCCESS)
             onEvent?.invoke(GameEvent.CITY_TRANSITION)
         } else {
@@ -769,34 +912,27 @@ class GameEngine(
 
     private fun refillCityBag(excludeIdx: Int) {
         cityBag.clear()
-        val others = Cities.ALL.indices.filter { it != excludeIdx }.shuffled(random)
-        others.forEach { cityBag.addLast(it) }
+        Cities.ALL.indices.filter { it != excludeIdx }.shuffled(random).forEach { cityBag.addLast(it) }
     }
 
     private fun drawNextCityIndex(current: Int): Int {
         if (cityBag.isEmpty()) refillCityBag(excludeIdx = current)
         val picked = cityBag.removeFirst()
-        return if (picked == current) {
-            (current + 1) % Cities.ALL.size
-        } else picked
+        return if (picked == current) (current + 1) % Cities.ALL.size else picked
     }
 
     private fun updateSpawning(dz: Float, distDelta: Float) {
         powerUpCooldownM -= distDelta
+        rampCooldownM -= distDelta
 
         if (distanceMeters >= nextBorderGateDist && activeBorderGate == null && activeTransitGate == null) {
-            // Gracefully pause any active event as we approach the border gate
-            activeBorderGate = BorderGate(
-                id = nextEntityId++,
-                nextCity = upcomingCityId,
-                z = 82f
-            )
+            activeBorderGate = BorderGate(id = nextEntityId++, nextCity = upcomingCityId, z = 82f)
             patternCooldown = 40f
             return
         }
 
         if (distanceMeters >= nextTransitGateDist && activeTransitGate == null && activeBorderGate == null) {
-            nextTransitGateDist = nextBorderGateDist + 140f // Next transit gate will be reset after border
+            nextTransitGateDist = nextBorderGateDist + 140f
             val diff = (citiesVisitedThisRun - 1).coerceIn(0, 4)
             activeTransitGate = puzzleGenerator.createTransitGate(z = 78f, difficulty = diff)
             patternCooldown = 34f
@@ -812,18 +948,66 @@ class GameEngine(
         val spacing = when (ev) {
             RandomEventType.RUSH_CONVOY -> 13.8f
             RandomEventType.ROADWORK_GAUNTLET -> 15.2f
-            RandomEventType.TREASURE_DRONE -> 22.0f
+            RandomEventType.TREASURE_DRONE, RandomEventType.DRONE_PURSUIT -> 21.5f
             else -> (20.2f - distanceMeters * 0.0042f).coerceIn(13.2f, 20.2f)
         }
 
         spawnAccumulator += dz
         if (spawnAccumulator >= spacing) {
             spawnAccumulator = 0f
+            // Spawn exciting 3D Launch Ramp + Sky-Rings aerial sequence regularly!
+            if (rampCooldownM <= 0f && ev != RandomEventType.ROADWORK_GAUNTLET) {
+                rampCooldownM = 88f + random.nextFloat() * 48f
+                spawnRampAndSkyRings(startZ = 78f)
+                patternCooldown = 16f
+                return
+            }
+
             when (ev) {
                 RandomEventType.RUSH_CONVOY -> spawnRushConvoyPattern(78f)
                 RandomEventType.ROADWORK_GAUNTLET -> spawnRoadworkGauntletPattern(78f)
                 else -> spawnCityObstaclePattern(78f)
             }
+        }
+    }
+
+    /**
+     * Spawns a glowing 3D Launch Ramp leading smoothly over a city vehicle
+     * straight through 3 floating 3D Golden Sky-Rings!
+     */
+    private fun spawnRampAndSkyRings(startZ: Float) {
+        val rx = listOf(-0.54f, 0f, 0.54f).random(random)
+        jumpRamps.add(JumpRamp(id = nextEntityId++, x = rx, z = startZ))
+
+        // Vehicle directly behind ramp so soaring cleanly over it feels epic!
+        obstacles.add(
+            Obstacle(
+                id = nextEntityId++,
+                kind = ObstacleKind.CITY_VAN,
+                x = rx,
+                z = startZ + 5.8f,
+                halfWidth = 0.25f,
+                height = 1.08f,
+                depth = 1.55f,
+                colorVariant = random.nextInt(2)
+            )
+        )
+
+        // 3 floating aerial Sky-Rings curved along the launch arc!
+        val ringXs = listOf(rx, rx * 0.65f, rx * 0.35f)
+        val ringYs = listOf(1.52f, 2.08f, 1.48f)
+        val ringZs = listOf(startZ + 4.8f, startZ + 10.2f, startZ + 15.6f)
+        for (i in 0 until 3) {
+            skyRings.add(
+                SkyRing(
+                    id = nextEntityId++,
+                    x = ringXs[i],
+                    y = ringYs[i],
+                    z = ringZs[i],
+                    phase = i * 0.8f
+                )
+            )
+            coins.add(Coin(nextEntityId++, ringXs[i], ringYs[i], ringZs[i], phase = i * 0.6f, value = 2))
         }
     }
 
@@ -833,16 +1017,10 @@ class GameEngine(
             Obstacle(
                 id = nextEntityId++,
                 kind = ObstacleKind.MOVING_TRAM,
-                x = lane,
-                z = startZ,
-                halfWidth = 0.25f,
-                height = 1.12f,
-                depth = 1.55f,
+                x = lane, z = startZ,
+                halfWidth = 0.25f, height = 1.12f, depth = 1.55f,
                 colorVariant = random.nextInt(2),
-                baseX = lane * 0.5f,
-                oscAmp = 0.42f,
-                oscSpeed = 2.1f,
-                oscPhase = random.nextFloat() * 6.28f
+                baseX = lane * 0.5f, oscAmp = 0.42f, oscSpeed = 2.1f, oscPhase = random.nextFloat() * 6.28f
             )
         )
         val coinLane = if (lane > 0f) -0.58f else 0.58f
@@ -852,32 +1030,11 @@ class GameEngine(
     private fun spawnRoadworkGauntletPattern(startZ: Float) {
         roadworkToggle = !roadworkToggle
         if (roadworkToggle) {
-            obstacles.add(
-                Obstacle(
-                    id = nextEntityId++,
-                    kind = ObstacleKind.LOW_BARRICADE,
-                    x = 0f,
-                    z = startZ,
-                    halfWidth = 0.92f,
-                    height = 0.36f,
-                    depth = 0.35f
-                )
-            )
+            obstacles.add(Obstacle(nextEntityId++, ObstacleKind.LOW_BARRICADE, 0f, z = startZ, halfWidth = 0.92f, height = 0.36f, depth = 0.35f))
             if (!hasJumped) showJumpHintFlag = true
             coins.add(Coin(nextEntityId++, 0f, 0.85f, startZ, phase = 0f, value = 2))
         } else {
-            obstacles.add(
-                Obstacle(
-                    id = nextEntityId++,
-                    kind = ObstacleKind.OVERHEAD_SIGN,
-                    x = 0f,
-                    z = startZ,
-                    halfWidth = 0.94f,
-                    height = 1.48f,
-                    bottomClearance = 0.44f,
-                    depth = 0.38f
-                )
-            )
+            obstacles.add(Obstacle(nextEntityId++, ObstacleKind.OVERHEAD_SIGN, 0f, z = startZ, halfWidth = 0.94f, height = 1.48f, bottomClearance = 0.44f, depth = 0.38f))
             if (!hasSlid) showSlideHintFlag = true
             spawnCoinArc(startZ - 2f, count = 3, startX = 0f, endX = 0f, height = 0.16f)
         }
@@ -885,22 +1042,10 @@ class GameEngine(
 
     private fun spawnCityObstaclePattern(startZ: Float) {
         val allowTram = distanceMeters > 90f
-        val roll = random.nextInt(if (allowTram) 6 else 5)
-        when (roll) {
+        when (random.nextInt(if (allowTram) 6 else 5)) {
             0 -> {
                 val vx = random.nextFloat() * 1.2f - 0.6f
-                obstacles.add(
-                    Obstacle(
-                        id = nextEntityId++,
-                        kind = ObstacleKind.CITY_VAN,
-                        x = vx,
-                        z = startZ,
-                        halfWidth = 0.25f,
-                        height = 1.08f,
-                        depth = 1.45f,
-                        colorVariant = random.nextInt(2)
-                    )
-                )
+                obstacles.add(Obstacle(nextEntityId++, ObstacleKind.CITY_VAN, vx, z = startZ, halfWidth = 0.25f, height = 1.08f, depth = 1.45f, colorVariant = random.nextInt(2)))
                 val safeX = if (vx > 0f) -0.56f else 0.56f
                 spawnCoinArc(startZ - 4f, count = 5, startX = safeX * 0.7f, endX = safeX, height = 0.30f)
                 maybeSpawnPowerUp(safeX, startZ + 10f)
@@ -908,126 +1053,35 @@ class GameEngine(
             1 -> {
                 val wide = random.nextBoolean()
                 val bx = if (wide) 0f else (if (random.nextBoolean()) -0.36f else 0.36f)
-                val hw = if (wide) 0.90f else 0.52f
-                obstacles.add(
-                    Obstacle(
-                        id = nextEntityId++,
-                        kind = ObstacleKind.LOW_BARRICADE,
-                        x = bx,
-                        z = startZ,
-                        halfWidth = hw,
-                        height = 0.36f,
-                        depth = 0.35f
-                    )
-                )
+                obstacles.add(Obstacle(nextEntityId++, ObstacleKind.LOW_BARRICADE, bx, z = startZ, halfWidth = if (wide) 0.90f else 0.52f, height = 0.36f, depth = 0.35f))
                 if (!hasJumped) showJumpHintFlag = true
-                for (i in 0 until 3) {
-                    val oz = startZ - 2.2f + i * 2.2f
-                    val oy = if (i == 1) 0.88f else 0.56f
-                    coins.add(Coin(nextEntityId++, bx, oy, oz, phase = i * 0.5f))
-                }
+                for (i in 0 until 3) coins.add(Coin(nextEntityId++, bx, if (i == 1) 0.88f else 0.56f, startZ - 2.2f + i * 2.2f, phase = i * 0.5f))
             }
             2 -> {
                 val wide = random.nextBoolean()
                 val sx = if (wide) 0f else (if (random.nextBoolean()) -0.35f else 0.35f)
-                val hw = if (wide) 0.94f else 0.56f
-                obstacles.add(
-                    Obstacle(
-                        id = nextEntityId++,
-                        kind = ObstacleKind.OVERHEAD_SIGN,
-                        x = sx,
-                        z = startZ,
-                        halfWidth = hw,
-                        height = 1.48f,
-                        bottomClearance = 0.44f,
-                        depth = 0.38f
-                    )
-                )
+                obstacles.add(Obstacle(nextEntityId++, ObstacleKind.OVERHEAD_SIGN, sx, z = startZ, halfWidth = if (wide) 0.94f else 0.56f, height = 1.48f, bottomClearance = 0.44f, depth = 0.38f))
                 if (!hasSlid) showSlideHintFlag = true
                 spawnCoinArc(startZ - 3f, count = 4, startX = sx, endX = sx, height = 0.16f)
             }
             3 -> {
                 val gapCenter = random.nextFloat() * 0.58f - 0.29f
-                val gapHalf = 0.40f
-                val leftW = (gapCenter - gapHalf) - (-0.98f)
-                val rightW = 0.98f - (gapCenter + gapHalf)
-                if (leftW > 0.24f) {
-                    obstacles.add(
-                        Obstacle(
-                            id = nextEntityId++,
-                            kind = ObstacleKind.CITY_VAN,
-                            x = -0.98f + leftW * 0.5f,
-                            z = startZ,
-                            halfWidth = (leftW * 0.5f).coerceAtMost(0.28f),
-                            height = 1.12f,
-                            depth = 1.4f,
-                            colorVariant = 0
-                        )
-                    )
-                }
-                if (rightW > 0.24f) {
-                    obstacles.add(
-                        Obstacle(
-                            id = nextEntityId++,
-                            kind = ObstacleKind.CITY_VAN,
-                            x = 0.98f - rightW * 0.5f,
-                            z = startZ,
-                            halfWidth = (rightW * 0.5f).coerceAtMost(0.28f),
-                            height = 1.12f,
-                            depth = 1.4f,
-                            colorVariant = 1
-                        )
-                    )
-                }
+                val leftW = (gapCenter - 0.40f) - (-0.98f)
+                val rightW = 0.98f - (gapCenter + 0.40f)
+                if (leftW > 0.24f) obstacles.add(Obstacle(nextEntityId++, ObstacleKind.CITY_VAN, -0.98f + leftW * 0.5f, z = startZ, halfWidth = (leftW * 0.5f).coerceAtMost(0.28f), height = 1.12f, depth = 1.4f, colorVariant = 0))
+                if (rightW > 0.24f) obstacles.add(Obstacle(nextEntityId++, ObstacleKind.CITY_VAN, 0.98f - rightW * 0.5f, z = startZ, halfWidth = (rightW * 0.5f).coerceAtMost(0.28f), height = 1.12f, depth = 1.4f, colorVariant = 1))
                 spawnCoinArc(startZ - 2f, count = 4, startX = gapCenter, endX = gapCenter, height = 0.30f)
                 maybeSpawnPowerUp(gapCenter, startZ + 11f)
             }
             4 -> {
                 val firstSide = if (random.nextBoolean()) -0.52f else 0.52f
-                obstacles.add(
-                    Obstacle(
-                        id = nextEntityId++,
-                        kind = ObstacleKind.CITY_VAN,
-                        x = firstSide,
-                        z = startZ,
-                        halfWidth = 0.25f,
-                        height = 1.1f,
-                        depth = 1.35f,
-                        colorVariant = 0
-                    )
-                )
-                obstacles.add(
-                    Obstacle(
-                        id = nextEntityId++,
-                        kind = ObstacleKind.CITY_VAN,
-                        x = -firstSide * 0.9f,
-                        z = startZ + 12f,
-                        halfWidth = 0.25f,
-                        height = 1.1f,
-                        depth = 1.35f,
-                        colorVariant = 1
-                    )
-                )
+                obstacles.add(Obstacle(nextEntityId++, ObstacleKind.CITY_VAN, firstSide, z = startZ, halfWidth = 0.25f, height = 1.1f, depth = 1.35f, colorVariant = 0))
+                obstacles.add(Obstacle(nextEntityId++, ObstacleKind.CITY_VAN, -firstSide * 0.9f, z = startZ + 12f, halfWidth = 0.25f, height = 1.1f, depth = 1.35f, colorVariant = 1))
                 spawnCoinArc(startZ, count = 6, startX = -firstSide * 0.7f, endX = firstSide * 0.7f, height = 0.30f)
                 patternCooldown = 8f
             }
             else -> {
-                obstacles.add(
-                    Obstacle(
-                        id = nextEntityId++,
-                        kind = ObstacleKind.MOVING_TRAM,
-                        x = 0f,
-                        z = startZ,
-                        halfWidth = 0.26f,
-                        height = 1.16f,
-                        depth = 1.55f,
-                        colorVariant = 1,
-                        baseX = 0f,
-                        oscAmp = 0.54f,
-                        oscSpeed = 1.9f + (distanceMeters * 0.001f).coerceAtMost(1.3f),
-                        oscPhase = random.nextFloat() * (PI * 2).toFloat()
-                    )
-                )
+                obstacles.add(Obstacle(nextEntityId++, ObstacleKind.MOVING_TRAM, 0f, z = startZ, halfWidth = 0.26f, height = 1.16f, depth = 1.55f, colorVariant = 1, baseX = 0f, oscAmp = 0.54f, oscSpeed = 1.9f + (distanceMeters * 0.001f).coerceAtMost(1.3f), oscPhase = random.nextFloat() * (PI * 2).toFloat()))
             }
         }
     }
@@ -1043,16 +1097,7 @@ class GameEngine(
     private fun maybeSpawnPowerUp(x: Float, z: Float) {
         if (powerUpCooldownM > 0f) return
         powerUpCooldownM = 110f + random.nextFloat() * 55f
-        powerUps.add(
-            PowerUpPickup(
-                id = nextEntityId++,
-                type = PowerUpType.entries.random(random),
-                x = x.coerceIn(-0.72f, 0.72f),
-                y = 0.42f,
-                z = z,
-                phase = random.nextFloat() * 6f
-            )
-        )
+        powerUps.add(PowerUpPickup(nextEntityId++, PowerUpType.entries.random(random), x.coerceIn(-0.72f, 0.72f), 0.42f, z, phase = random.nextFloat() * 6f))
     }
 
     private fun updateObstacles(dt: Float, dz: Float) {
@@ -1089,11 +1134,11 @@ class GameEngine(
                     score += 30 * effectiveMultiplier()
                 } else if (!obs.grazed && verticalOverlap && lateralDist < hitHalfW + 0.22f) {
                     obs.grazed = true
+                    runCloseCalls++
                     val bonus = 25 * effectiveMultiplier()
                     score += bonus
                     advanceMission(MissionKind.CLOSE_CALLS, 1)
                     showCallout(CalloutKind.CLOSE_CALL, "+$bonus")
-                    spawnCoinSparks(player.x, player.y + 0.30f, playerZ, 8)
                     onEvent?.invoke(GameEvent.CLOSE_CALL)
                 }
             }
@@ -1105,10 +1150,8 @@ class GameEngine(
             obs.shattered = true
             score += 40 * effectiveMultiplier()
             shakeIntensity = 0.30f
-            spawnVehicleDebris(obs)
             return
         }
-
         if (player.shieldCount > 0) {
             player.shieldCount--
             player.invulnerableTimer = 1.7f
@@ -1117,7 +1160,6 @@ class GameEngine(
             screenFlashColor = 0xFF38BDF8.toInt()
             screenFlashAlpha = 0.36f
             showCallout(CalloutKind.SHIELD_SAVED, "")
-            spawnVehicleDebris(obs)
             onEvent?.invoke(GameEvent.SHIELD_BREAK)
             return
         }
@@ -1125,7 +1167,6 @@ class GameEngine(
         shakeIntensity = 0.92f
         screenFlashColor = 0xFFE63946.toInt()
         screenFlashAlpha = 0.5f
-        spawnVehicleDebris(obs)
 
         if (revivesUsedThisRun < 2) {
             phase = GamePhase.REVIVE_OFFER
@@ -1146,12 +1187,23 @@ class GameEngine(
             newBest = finalScore
             isNewRecord = true
         }
+        val updatedRuns = if (finalScore > 0) {
+            (profile.topRuns + RunRecord(finalScore, finalDist, citiesVisitedThisRun, profile.selectedCraft))
+                .sortedByDescending { it.score }
+                .take(5)
+        } else profile.topRuns
+
         profile = profile.copy(
             highScore = newBest,
             bestDistanceMeters = maxOf(profile.bestDistanceMeters, finalDist),
             walletCoins = profile.walletCoins + runCoins,
             totalPuzzlesSolved = profile.totalPuzzlesSolved + puzzlesSolved,
-            unlockedCitiesCount = maxOf(profile.unlockedCitiesCount, citiesVisitedThisRun.coerceAtMost(Cities.ALL.size))
+            totalRunsCompleted = profile.totalRunsCompleted + 1,
+            totalSkyRingsPassed = profile.totalSkyRingsPassed + runSkyRingsPassed,
+            totalCloseCalls = profile.totalCloseCalls + runCloseCalls,
+            totalBossesEscaped = profile.totalBossesEscaped + runBossesEscaped,
+            unlockedCitiesCount = maxOf(profile.unlockedCitiesCount, citiesVisitedThisRun.coerceAtMost(Cities.ALL.size)),
+            topRuns = updatedRuns
         )
         onProfileChanged?.invoke(profile)
     }
@@ -1183,7 +1235,6 @@ class GameEngine(
                 runCoins += earned
                 score += 12 * earned * effectiveMultiplier()
                 advanceMission(MissionKind.COLLECT_COINS, earned)
-                spawnCoinSparks(c.x, c.y, c.z, 5)
                 onEvent?.invoke(GameEvent.COIN_COLLECTED)
                 iter.remove()
             }
@@ -1203,7 +1254,6 @@ class GameEngine(
             if (abs(p.z - playerZ) < 0.85f && abs(player.x - p.x) < 0.42f && abs((player.y + 0.30f) - p.y) < 0.65f) {
                 p.collected = true
                 activatePowerUp(p.type)
-                spawnCoinSparks(p.x, p.y, p.z, 12)
                 onEvent?.invoke(GameEvent.POWERUP_COLLECTED)
                 iter.remove()
             }
@@ -1214,27 +1264,21 @@ class GameEngine(
         when (type) {
             PowerUpType.MAGNET -> {
                 val dur = UpgradeId.MAGNET.durationSeconds(profile.upgrades[UpgradeId.MAGNET] ?: 1)
-                player.magnetMax = dur
-                player.magnetTimer = dur
+                player.magnetMax = dur; player.magnetTimer = dur
             }
             PowerUpType.SPRING_BOOTS -> {
                 val dur = UpgradeId.SPRING_BOOTS.durationSeconds(profile.upgrades[UpgradeId.SPRING_BOOTS] ?: 1)
-                player.bootsMax = dur
-                player.bootsTimer = dur
+                player.bootsMax = dur; player.bootsTimer = dur
             }
             PowerUpType.SCORE_2X -> {
                 val dur = UpgradeId.SCORE_2X.durationSeconds(profile.upgrades[UpgradeId.SCORE_2X] ?: 1)
-                player.score2xMax = dur
-                player.score2xTimer = dur
+                player.score2xMax = dur; player.score2xTimer = dur
             }
             PowerUpType.SHIELD -> {
                 player.shieldCount = (player.shieldCount + 1).coerceAtMost(2)
             }
             PowerUpType.TURBO -> {
-                player.turboMax = 4.4f
-                player.turboTimer = 4.4f
-                player.invulnerableTimer = 4.7f
-                shakeIntensity = 0.4f
+                player.turboMax = 4.4f; player.turboTimer = 4.4f; player.invulnerableTimer = 4.7f; shakeIntensity = 0.4f
             }
         }
         showCallout(CalloutKind.POWERUP_PICKED, type.name)
@@ -1259,7 +1303,6 @@ class GameEngine(
                 screenFlashColor = 0xFFFFD166.toInt()
                 screenFlashAlpha = 0.28f
                 showCallout(CalloutKind.GATE_CLEARED, "+$bonus")
-                spawnConfettiBurst(playerZ + 1.5f)
                 onEvent?.invoke(GameEvent.PUZZLE_SUCCESS)
             } else {
                 shakeIntensity = 0.5f
@@ -1360,118 +1403,6 @@ class GameEngine(
         for (prop in streetProps) {
             prop.z -= dz
             if (prop.z < -2.0f) prop.z += loopLen
-        }
-    }
-
-    private fun updateParticles(dt: Float, forwardSpeed: Float) {
-        val iter = particles.iterator()
-        while (iter.hasNext()) {
-            val p = iter.next()
-            p.life += dt
-            if (p.life >= p.maxLife || p.z < -1.0f) {
-                iter.remove()
-                continue
-            }
-            p.x += p.vx * dt
-            p.y += p.vy * dt
-            p.z += (p.vz - forwardSpeed) * dt
-            if (p.shape != ParticleShape.DUST && p.shape != ParticleShape.THRUSTER) {
-                p.vy -= 6.5f * dt
-            }
-        }
-    }
-
-    private fun spawnDustBurst(x: Float, y: Float, z: Float, count: Int) {
-        repeat(count) {
-            particles.add(
-                Particle(
-                    x = x + (random.nextFloat() - 0.5f) * 0.2f,
-                    y = y, z = z,
-                    vx = (random.nextFloat() - 0.5f) * 1.4f,
-                    vy = 0.45f + random.nextFloat() * 1.1f,
-                    vz = -0.8f + random.nextFloat() * 1.2f,
-                    size = 0.05f + random.nextFloat() * 0.03f,
-                    color = 0xFFE8DFD3.toInt(),
-                    life = 0f, maxLife = 0.34f,
-                    shape = ParticleShape.DUST
-                )
-            )
-        }
-    }
-
-    private fun spawnThrusterBurst(x: Float, y: Float, z: Float, count: Int) {
-        val col = profile.selectedCraft.thrusterColor
-        repeat(count) {
-            particles.add(
-                Particle(
-                    x = x + (random.nextFloat() - 0.5f) * 0.22f,
-                    y = y, z = z - 0.25f,
-                    vx = (random.nextFloat() - 0.5f) * 1.6f,
-                    vy = -0.6f + random.nextFloat() * 0.8f,
-                    vz = -3.5f,
-                    size = 0.07f + random.nextFloat() * 0.04f,
-                    color = col,
-                    life = 0f, maxLife = 0.28f,
-                    shape = ParticleShape.THRUSTER
-                )
-            )
-        }
-    }
-
-    private fun spawnCoinSparks(x: Float, y: Float, z: Float, count: Int) {
-        repeat(count) { idx ->
-            particles.add(
-                Particle(
-                    x = x, y = y, z = z,
-                    vx = (random.nextFloat() - 0.5f) * 3.0f,
-                    vy = 1.1f + random.nextFloat() * 2.8f,
-                    vz = (random.nextFloat() - 0.5f) * 1.8f,
-                    size = 0.06f + random.nextFloat() * 0.035f,
-                    color = if (idx % 2 == 0) 0xFFFFC300.toInt() else 0xFFFFF5CC.toInt(),
-                    life = 0f, maxLife = 0.42f,
-                    shape = ParticleShape.COIN_SPARK
-                )
-            )
-        }
-    }
-
-    private fun spawnVehicleDebris(obs: Obstacle) {
-        val pal = currentPalette
-        repeat(16) { idx ->
-            particles.add(
-                Particle(
-                    x = obs.x + (random.nextFloat() - 0.5f) * obs.halfWidth * 1.4f,
-                    y = 0.25f + random.nextFloat() * obs.height * 0.7f,
-                    z = obs.z,
-                    vx = (random.nextFloat() - 0.5f) * 4.8f,
-                    vy = 1.8f + random.nextFloat() * 3.6f,
-                    vz = 2.0f + random.nextFloat() * 4.0f,
-                    size = 0.09f + random.nextFloat() * 0.06f,
-                    color = if (idx % 2 == 0) pal.vehicleBodyA else pal.barricadeYellow,
-                    life = 0f, maxLife = 0.62f,
-                    shape = ParticleShape.DEBRIS
-                )
-            )
-        }
-    }
-
-    private fun spawnConfettiBurst(z: Float) {
-        val cols = intArrayOf(0xFFFFB703.toInt(), 0xFFE63946.toInt(), 0xFF2EC4B6.toInt(), 0xFF3A86FF.toInt(), 0xFFFFFFFF.toInt())
-        repeat(28) { idx ->
-            particles.add(
-                Particle(
-                    x = (random.nextFloat() - 0.5f) * 1.9f,
-                    y = 0.5f + random.nextFloat() * 2.0f,
-                    z = z,
-                    vx = (random.nextFloat() - 0.5f) * 4.6f,
-                    vy = 1.4f + random.nextFloat() * 3.8f,
-                    vz = 1.2f + random.nextFloat() * 4.0f,
-                    size = 0.08f + random.nextFloat() * 0.055f,
-                    color = cols[idx % cols.size],
-                    life = 0f, maxLife = 0.85f,
-                    shape = ParticleShape.CONFETTI
-                )
-            )
         }
     }
 

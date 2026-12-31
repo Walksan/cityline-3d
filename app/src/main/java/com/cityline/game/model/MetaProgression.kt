@@ -1,11 +1,11 @@
 package com.cityline.game.model
 
 enum class PowerUpType {
-    MAGNET,       // Pulls nearby coins across all lanes
-    SPRING_BOOTS, // High-thrust hover-jump boosters
-    SCORE_2X,     // Doubles score accumulation
-    SHIELD,       // Protects against one collision
-    TURBO         // High-speed invincible overdrive smashing traffic
+    MAGNET,
+    SPRING_BOOTS,
+    SCORE_2X,
+    SHIELD,
+    TURBO
 }
 
 enum class UpgradeId(val maxLevel: Int = 5) {
@@ -14,14 +14,12 @@ enum class UpgradeId(val maxLevel: Int = 5) {
     SCORE_2X,
     SHIELD;
 
-    fun costForNextLevel(currentLevel: Int): Int {
-        return when (currentLevel) {
-            1 -> 60
-            2 -> 130
-            3 -> 240
-            4 -> 400
-            else -> 0
-        }
+    fun costForNextLevel(currentLevel: Int): Int = when (currentLevel) {
+        1 -> 60
+        2 -> 130
+        3 -> 240
+        4 -> 400
+        else -> 0
     }
 
     fun durationSeconds(level: Int): Float {
@@ -35,10 +33,6 @@ enum class UpgradeId(val maxLevel: Int = 5) {
     }
 }
 
-/**
- * Four sculpted 3D autonomous Hover-Craft chassis replacing the human runner.
- * Each craft has a distinct 3D wing/fuselage geometry (chassisStyle 0..3) and metallic finish.
- */
 enum class HoverCraftModel(
     val id: String,
     val chassisStyle: Int,
@@ -50,7 +44,7 @@ enum class HoverCraftModel(
 ) {
     VORTEX(
         id = "vortex",
-        chassisStyle = 0, // Swept Aero Coupe
+        chassisStyle = 0,
         cost = 0,
         hullColor = 0xFFF4F6FA.toInt(),
         wingColor = 0xFFE6513B.toInt(),
@@ -59,7 +53,7 @@ enum class HoverCraftModel(
     ),
     VALKYRIE(
         id = "valkyrie",
-        chassisStyle = 1, // Forward-Swept Interceptor
+        chassisStyle = 1,
         cost = 150,
         hullColor = 0xFF1E3A5F.toInt(),
         wingColor = 0xFFFFB703.toInt(),
@@ -68,7 +62,7 @@ enum class HoverCraftModel(
     ),
     PHANTOM(
         id = "phantom",
-        chassisStyle = 2, // Stealth Delta Wing
+        chassisStyle = 2,
         cost = 350,
         hullColor = 0xFF232B38.toInt(),
         wingColor = 0xFF2EC4B6.toInt(),
@@ -77,7 +71,7 @@ enum class HoverCraftModel(
     ),
     SOLARIS(
         id = "solaris",
-        chassisStyle = 3, // Twin-Boom Apex Prototype
+        chassisStyle = 3,
         cost = 600,
         hullColor = 0xFFFFB703.toInt(),
         wingColor = 0xFF182638.toInt(),
@@ -98,16 +92,16 @@ enum class GraphicsQuality {
 }
 
 enum class CameraMode {
-    DYNAMIC, // Adaptive FOV surge + dynamic banking
-    CLOSE,   // Intimate low chase camera
-    WIDE     // Elevated panoramic city view
+    DYNAMIC,
+    CLOSE,
+    WIDE
 }
 
 data class GameSettings(
     val graphicsQuality: GraphicsQuality = GraphicsQuality.HIGH,
     val cameraMode: CameraMode = CameraMode.DYNAMIC,
-    val steeringSensitivity: Float = 1.0f, // 0.6f .. 1.8f
-    val showTelemetry: Boolean = true,     // Live km/h + FPS pill
+    val steeringSensitivity: Float = 1.0f,
+    val showTelemetry: Boolean = true,
     val soundEnabled: Boolean = true,
     val hapticsEnabled: Boolean = true
 )
@@ -119,7 +113,8 @@ enum class MissionKind {
     JUMP_COUNT,
     SOLVE_GATES,
     CLOSE_CALLS,
-    SURVIVE_EVENTS
+    SURVIVE_EVENTS,
+    PASS_SKY_RINGS
 }
 
 data class MissionItem(
@@ -141,7 +136,7 @@ object MissionFactory {
             0 -> listOf(
                 MissionItem(MissionKind.COLLECT_COINS, 45 + (s - 1) * 25, 0),
                 MissionItem(MissionKind.RUN_DISTANCE, 350 + (s - 1) * 180, 0),
-                MissionItem(MissionKind.SLIDE_UNDER, 4 + (s - 1) * 2, 0)
+                MissionItem(MissionKind.PASS_SKY_RINGS, 3 + (s - 1) * 2, 0)
             )
             1 -> listOf(
                 MissionItem(MissionKind.JUMP_COUNT, 7 + (s - 1) * 3, 0),
@@ -149,7 +144,7 @@ object MissionFactory {
                 MissionItem(MissionKind.SURVIVE_EVENTS, 1 + (s - 1) / 2, 0)
             )
             else -> listOf(
-                MissionItem(MissionKind.COLLECT_COINS, 65 + (s - 1) * 30, 0),
+                MissionItem(MissionKind.SLIDE_UNDER, 4 + (s - 1) * 2, 0),
                 MissionItem(MissionKind.CLOSE_CALLS, 3 + (s - 1) * 2, 0),
                 MissionItem(MissionKind.RUN_DISTANCE, 480 + (s - 1) * 200, 0)
             )
@@ -157,18 +152,64 @@ object MissionFactory {
     }
 }
 
+/**
+ * Eight persistent Achievements with claimable Coin rewards!
+ */
+enum class AchievementId(val target: Int, val rewardCoins: Int) {
+    FIRST_FLIGHT(1, 50),
+    SKY_ACROBAT(10, 100),
+    GRAZE_MASTER(15, 100),
+    GATE_GENIUS(10, 150),
+    BOSS_ESCAPER(2, 150),
+    WORLD_TRAVELER(5, 200),
+    HANGAR_COLLECTOR(3, 200),
+    HIGH_ROLLER(10000, 250)
+}
+
+/**
+ * Top local leaderboard record entry.
+ */
+data class RunRecord(
+    val score: Int,
+    val distanceMeters: Int,
+    val citiesVisited: Int,
+    val craft: HoverCraftModel
+)
+
 data class PlayerProfile(
     val highScore: Int = 0,
     val bestDistanceMeters: Int = 0,
     val walletCoins: Int = 0,
     val totalPuzzlesSolved: Int = 0,
+    val totalRunsCompleted: Int = 0,
+    val totalSkyRingsPassed: Int = 0,
+    val totalCloseCalls: Int = 0,
+    val totalBossesEscaped: Int = 0,
     val unlockedCitiesCount: Int = 1,
     val missionSetLevel: Int = 1,
     val missions: List<MissionItem> = MissionFactory.createSet(1),
     val upgrades: Map<UpgradeId, Int> = UpgradeId.entries.associateWith { 1 },
     val unlockedCrafts: Set<HoverCraftModel> = setOf(HoverCraftModel.VORTEX),
     val selectedCraft: HoverCraftModel = HoverCraftModel.VORTEX,
+    val claimedAchievements: Set<AchievementId> = emptySet(),
+    val topRuns: List<RunRecord> = emptyList(),
     val lastDailyGiftDay: Long = 0L
 ) {
     val baseMultiplier: Int get() = missionSetLevel.coerceAtLeast(1)
+
+    fun achievementProgress(id: AchievementId): Int = when (id) {
+        AchievementId.FIRST_FLIGHT -> totalRunsCompleted
+        AchievementId.SKY_ACROBAT -> totalSkyRingsPassed
+        AchievementId.GRAZE_MASTER -> totalCloseCalls
+        AchievementId.GATE_GENIUS -> totalPuzzlesSolved
+        AchievementId.BOSS_ESCAPER -> totalBossesEscaped
+        AchievementId.WORLD_TRAVELER -> unlockedCitiesCount
+        AchievementId.HANGAR_COLLECTOR -> unlockedCrafts.size
+        AchievementId.HIGH_ROLLER -> highScore
+    }.coerceAtMost(id.target)
+
+    fun isAchievementUnlocked(id: AchievementId): Boolean = achievementProgress(id) >= id.target
+
+    fun claimableAchievementCount(): Int =
+        AchievementId.entries.count { isAchievementUnlocked(it) && it !in claimedAchievements }
 }

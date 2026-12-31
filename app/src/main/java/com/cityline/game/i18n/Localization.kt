@@ -1,5 +1,6 @@
 package com.cityline.game.i18n
 
+import com.cityline.game.model.AchievementId
 import com.cityline.game.model.CalloutKind
 import com.cityline.game.model.CameraMode
 import com.cityline.game.model.CityId
@@ -39,6 +40,14 @@ data class LocalizedText(
     val play: String,
     val shop: String,
     val missions: String,
+    val trophies: String,
+    val recordsTab: String,
+    val achievementsTab: String,
+    val claimReward: String,
+    val claimed: String,
+    val locked: String,
+    val noRecordsYet: String,
+    val dragToSpin3d: String,
     val settings: String,
     val dailyGift: String,
     val dailyClaimed: String,
@@ -96,6 +105,8 @@ data class LocalizedText(
     val craftDescs: Map<HoverCraftModel, String>,
     val eventNames: Map<RandomEventType, String>,
     val eventBadges: Map<RandomEventType, String>,
+    val achievementNames: Map<AchievementId, String>,
+    val achievementDescs: Map<AchievementId, String>,
     val qualityNames: Map<GraphicsQuality, String>,
     val cameraNames: Map<CameraMode, String>,
     val callouts: Map<CalloutKind, String>
@@ -107,6 +118,14 @@ object GameStrings {
         play = "KALKIŞA GEÇ",
         shop = "HANGAR",
         missions = "GÖREVLER",
+        trophies = "KUPALAR",
+        recordsTab = "REKORLAR",
+        achievementsTab = "BAŞARIMLAR",
+        claimReward = "AL",
+        claimed = "ALINDI",
+        locked = "KİLİTLİ",
+        noRecordsYet = "Henüz kayıtlı koşu yok. İlk rekorunu kır!",
+        dragToSpin3d = "360° İNCELEMEK İÇİN KAYDIR",
         settings = "AYARLAR",
         dailyGift = "GÜNLÜK ÖDÜL +100",
         dailyClaimed = "ALINDI",
@@ -136,7 +155,7 @@ object GameStrings {
         jumpHint = "Yukarı kaydır: Hover Zıpla",
         slideHint = "Aşağı kaydır: Alçal ve Altından Geç",
         upgradesTab = "SİSTEMLER",
-        craftsTab = "ARAÇLAR",
+        craftsTab = "3D ARAÇLAR",
         equip = "SEÇ",
         equipped = "AKTİF",
         maxLevel = "MAKS",
@@ -200,7 +219,8 @@ object GameStrings {
             RandomEventType.TREASURE_DRONE to "ALTIN DRONU",
             RandomEventType.TAILWIND_SURGE to "RÜZGAR TÜNELİ",
             RandomEventType.ROADWORK_GAUNTLET to "YOL ÇALIŞMASI",
-            RandomEventType.CITY_BLACKOUT to "GECE KESİNTİSİ"
+            RandomEventType.CITY_BLACKOUT to "GECE KESİNTİSİ",
+            RandomEventType.DRONE_PURSUIT to "AVCI DRONU TAKİBİ"
         ),
         eventBadges = mapOf(
             RandomEventType.RAIN_STORM to "+50% SKOR",
@@ -208,7 +228,28 @@ object GameStrings {
             RandomEventType.TREASURE_DRONE to "ALTIN YAĞMURU",
             RandomEventType.TAILWIND_SURGE to "DÜŞÜK YERÇEKİMİ",
             RandomEventType.ROADWORK_GAUNTLET to "KALKAN ÖDÜLLÜ",
-            RandomEventType.CITY_BLACKOUT to "2× ALTIN"
+            RandomEventType.CITY_BLACKOUT to "2× ALTIN",
+            RandomEventType.DRONE_PURSUIT to "BOSS · +400"
+        ),
+        achievementNames = mapOf(
+            AchievementId.FIRST_FLIGHT to "İlk Kalkış",
+            AchievementId.SKY_ACROBAT to "Hava Akrobatı",
+            AchievementId.GRAZE_MASTER to "Kıl Payı Ustası",
+            AchievementId.GATE_GENIUS to "Geçit Dehası",
+            AchievementId.BOSS_ESCAPER to "Takip Kaçağı",
+            AchievementId.WORLD_TRAVELER to "Dünya Gezgini",
+            AchievementId.HANGAR_COLLECTOR to "Hangar Koleksiyoneri",
+            AchievementId.HIGH_ROLLER to "Efsane Pilot"
+        ),
+        achievementDescs = mapOf(
+            AchievementId.FIRST_FLIGHT to "İlk koşunu tamamla",
+            AchievementId.SKY_ACROBAT to "10 hava halkasından geç",
+            AchievementId.GRAZE_MASTER to "15 kez kıl payı manevra yap",
+            AchievementId.GATE_GENIUS to "10 geçit bulmacası çöz",
+            AchievementId.BOSS_ESCAPER to "2 Avcı Dronu takibinden kurtul",
+            AchievementId.WORLD_TRAVELER to "5 dünya şehrini de ziyaret et",
+            AchievementId.HANGAR_COLLECTOR to "3 farklı 3D Hover-Aracı aç",
+            AchievementId.HIGH_ROLLER to "Tek koşuda 10.000 skora ulaş"
         ),
         qualityNames = mapOf(
             GraphicsQuality.LOW to "DÜŞÜK",
@@ -229,7 +270,10 @@ object GameStrings {
             CalloutKind.CITY_ARRIVED to "HOŞ GELDİN",
             CalloutKind.POWERUP_PICKED to "",
             CalloutKind.EVENT_STARTED to "OLAY",
-            CalloutKind.EVENT_CLEARED to "OLAY ATLATILDI"
+            CalloutKind.EVENT_CLEARED to "OLAY ATLATILDI",
+            CalloutKind.RAMP_LAUNCH to "RAMPA FIRLATIŞI!",
+            CalloutKind.SKY_RING_COMBO to "HAVA HALKASI",
+            CalloutKind.BOSS_ESCAPED to "AVCI DRON ATLATILDI!"
         )
     )
 
@@ -238,6 +282,14 @@ object GameStrings {
         play = "LAUNCH",
         shop = "HANGAR",
         missions = "MISSIONS",
+        trophies = "TROPHIES",
+        recordsTab = "RECORDS",
+        achievementsTab = "BADGES",
+        claimReward = "CLAIM",
+        claimed = "CLAIMED",
+        locked = "LOCKED",
+        noRecordsYet = "No recorded runs yet. Set your first record!",
+        dragToSpin3d = "DRAG TO INSPECT 360°",
         settings = "SETTINGS",
         dailyGift = "DAILY BONUS +100",
         dailyClaimed = "CLAIMED",
@@ -267,7 +319,7 @@ object GameStrings {
         jumpHint = "Swipe up: Hover Jump",
         slideHint = "Swipe down: Aero-Skim under",
         upgradesTab = "SYSTEMS",
-        craftsTab = "CRAFTS",
+        craftsTab = "3D CRAFTS",
         equip = "SELECT",
         equipped = "ACTIVE",
         maxLevel = "MAX",
@@ -331,7 +383,8 @@ object GameStrings {
             RandomEventType.TREASURE_DRONE to "CARGO DRONE",
             RandomEventType.TAILWIND_SURGE to "TAILWIND TUNNEL",
             RandomEventType.ROADWORK_GAUNTLET to "ROADWORK ZONE",
-            RandomEventType.CITY_BLACKOUT to "NIGHT BLACKOUT"
+            RandomEventType.CITY_BLACKOUT to "NIGHT BLACKOUT",
+            RandomEventType.DRONE_PURSUIT to "INTERCEPTOR PURSUIT"
         ),
         eventBadges = mapOf(
             RandomEventType.RAIN_STORM to "+50% SCORE",
@@ -339,7 +392,28 @@ object GameStrings {
             RandomEventType.TREASURE_DRONE to "COIN SHOWER",
             RandomEventType.TAILWIND_SURGE to "LOW GRAVITY",
             RandomEventType.ROADWORK_GAUNTLET to "SHIELD REWARD",
-            RandomEventType.CITY_BLACKOUT to "2× COINS"
+            RandomEventType.CITY_BLACKOUT to "2× COINS",
+            RandomEventType.DRONE_PURSUIT to "BOSS · +400"
+        ),
+        achievementNames = mapOf(
+            AchievementId.FIRST_FLIGHT to "First Launch",
+            AchievementId.SKY_ACROBAT to "Sky Acrobat",
+            AchievementId.GRAZE_MASTER to "Graze Master",
+            AchievementId.GATE_GENIUS to "Gate Genius",
+            AchievementId.BOSS_ESCAPER to "Pursuit Evader",
+            AchievementId.WORLD_TRAVELER to "World Traveler",
+            AchievementId.HANGAR_COLLECTOR to "Hangar Collector",
+            AchievementId.HIGH_ROLLER to "Ace Pilot"
+        ),
+        achievementDescs = mapOf(
+            AchievementId.FIRST_FLIGHT to "Complete your first run",
+            AchievementId.SKY_ACROBAT to "Fly through 10 Aerial Sky-Rings",
+            AchievementId.GRAZE_MASTER to "Score 15 Close Calls",
+            AchievementId.GATE_GENIUS to "Solve 10 Transit/Border Gates",
+            AchievementId.BOSS_ESCAPER to "Escape 2 Interceptor Drone Pursuits",
+            AchievementId.WORLD_TRAVELER to "Visit all 5 world cities",
+            AchievementId.HANGAR_COLLECTOR to "Unlock 3 Hover-Crafts in Hangar",
+            AchievementId.HIGH_ROLLER to "Reach 10,000 Score in one run"
         ),
         qualityNames = mapOf(
             GraphicsQuality.LOW to "LOW",
@@ -360,7 +434,10 @@ object GameStrings {
             CalloutKind.CITY_ARRIVED to "ARRIVING",
             CalloutKind.POWERUP_PICKED to "",
             CalloutKind.EVENT_STARTED to "EVENT",
-            CalloutKind.EVENT_CLEARED to "EVENT CLEARED"
+            CalloutKind.EVENT_CLEARED to "EVENT CLEARED",
+            CalloutKind.RAMP_LAUNCH to "RAMP LAUNCH!",
+            CalloutKind.SKY_RING_COMBO to "SKY RING",
+            CalloutKind.BOSS_ESCAPED to "PURSUIT EVADED!"
         )
     )
 
@@ -369,6 +446,14 @@ object GameStrings {
         play = "STARTEN",
         shop = "HANGAR",
         missions = "MISSIONEN",
+        trophies = "POKALE",
+        recordsTab = "REKORDE",
+        achievementsTab = "ERFOLGE",
+        claimReward = "HOLEN",
+        claimed = "ERHALTEN",
+        locked = "GESPERRT",
+        noRecordsYet = "Noch keine Rekorde. Starte deinen ersten Flug!",
+        dragToSpin3d = "360° DREHEN ZUM ANSEHEN",
         settings = "OPTIONEN",
         dailyGift = "TAGESBONUS +100",
         dailyClaimed = "ABGEHOLT",
@@ -398,7 +483,7 @@ object GameStrings {
         jumpHint = "Nach oben wischen: Hover-Sprung",
         slideHint = "Nach unten wischen: Tiefflug",
         upgradesTab = "SYSTEME",
-        craftsTab = "GLEITER",
+        craftsTab = "3D GLEITER",
         equip = "WÄHLEN",
         equipped = "AKTIV",
         maxLevel = "MAX",
@@ -462,7 +547,8 @@ object GameStrings {
             RandomEventType.TREASURE_DRONE to "GOLD-DROHNE",
             RandomEventType.TAILWIND_SURGE to "RÜCKENWIND",
             RandomEventType.ROADWORK_GAUNTLET to "BAUSTELLE",
-            RandomEventType.CITY_BLACKOUT to "STROMAUSFALL"
+            RandomEventType.CITY_BLACKOUT to "STROMAUSFALL",
+            RandomEventType.DRONE_PURSUIT to "JÄGER-DROHNE"
         ),
         eventBadges = mapOf(
             RandomEventType.RAIN_STORM to "+50% PUNKTE",
@@ -470,7 +556,28 @@ object GameStrings {
             RandomEventType.TREASURE_DRONE to "MÜNZREGEN",
             RandomEventType.TAILWIND_SURGE to "LEICHTER FLUG",
             RandomEventType.ROADWORK_GAUNTLET to "SCHILD-BONUS",
-            RandomEventType.CITY_BLACKOUT to "2× MÜNZEN"
+            RandomEventType.CITY_BLACKOUT to "2× MÜNZEN",
+            RandomEventType.DRONE_PURSUIT to "BOSS · +400"
+        ),
+        achievementNames = mapOf(
+            AchievementId.FIRST_FLIGHT to "Erster Start",
+            AchievementId.SKY_ACROBAT to "Luftakrobat",
+            AchievementId.GRAZE_MASTER to "Knapp-Meister",
+            AchievementId.GATE_GENIUS to "Tor-Genie",
+            AchievementId.BOSS_ESCAPER to "Entkommen",
+            AchievementId.WORLD_TRAVELER to "Weltreisender",
+            AchievementId.HANGAR_COLLECTOR to "Sammler",
+            AchievementId.HIGH_ROLLER to "Ass-Pilot"
+        ),
+        achievementDescs = mapOf(
+            AchievementId.FIRST_FLIGHT to "Schließe deinen ersten Lauf ab",
+            AchievementId.SKY_ACROBAT to "Fliege durch 10 Luftringe",
+            AchievementId.GRAZE_MASTER to "15 knappe Manöver schaffen",
+            AchievementId.GATE_GENIUS to "10 Tor-Rätsel lösen",
+            AchievementId.BOSS_ESCAPER to "2 Jäger-Drohnen entkommen",
+            AchievementId.WORLD_TRAVELER to "Alle 5 Weltstädte besuchen",
+            AchievementId.HANGAR_COLLECTOR to "3 Gleiter im Hangar freischalten",
+            AchievementId.HIGH_ROLLER to "10.000 Punkte in einem Lauf"
         ),
         qualityNames = mapOf(
             GraphicsQuality.LOW to "NIEDRIG",
@@ -491,7 +598,10 @@ object GameStrings {
             CalloutKind.CITY_ARRIVED to "ANKUNFT",
             CalloutKind.POWERUP_PICKED to "",
             CalloutKind.EVENT_STARTED to "EREIGNIS",
-            CalloutKind.EVENT_CLEARED to "ÜBERSTANDEN"
+            CalloutKind.EVENT_CLEARED to "ÜBERSTANDEN",
+            CalloutKind.RAMP_LAUNCH to "RAMPEN-START!",
+            CalloutKind.SKY_RING_COMBO to "LUFTRING",
+            CalloutKind.BOSS_ESCAPED to "DROHNE ABGEHÄNGT!"
         )
     )
 
@@ -500,6 +610,14 @@ object GameStrings {
         play = "DESPEGAR",
         shop = "HANGAR",
         missions = "MISIONES",
+        trophies = "TROFEOS",
+        recordsTab = "RÉCORDS",
+        achievementsTab = "LOGROS",
+        claimReward = "COBRAR",
+        claimed = "COBRADO",
+        locked = "BLOQUEADO",
+        noRecordsYet = "Sin récords aún. ¡Haz tu primer vuelo!",
+        dragToSpin3d = "DESLIZA PARA GIRAR 360°",
         settings = "AJUSTES",
         dailyGift = "REGALO DIARIO +100",
         dailyClaimed = "COBRADO",
@@ -529,7 +647,7 @@ object GameStrings {
         jumpHint = "Desliza arriba: Salto Hover",
         slideHint = "Desliza abajo: Vuelo rasante",
         upgradesTab = "SISTEMAS",
-        craftsTab = "NAVES",
+        craftsTab = "NAVES 3D",
         equip = "ELEGIR",
         equipped = "ACTIVA",
         maxLevel = "MÁX",
@@ -593,7 +711,8 @@ object GameStrings {
             RandomEventType.TREASURE_DRONE to "DRON DE ORO",
             RandomEventType.TAILWIND_SURGE to "VIENTO A FAVOR",
             RandomEventType.ROADWORK_GAUNTLET to "ZONA DE OBRAS",
-            RandomEventType.CITY_BLACKOUT to "APAGÓN NOCTURNO"
+            RandomEventType.CITY_BLACKOUT to "APAGÓN NOCTURNO",
+            RandomEventType.DRONE_PURSUIT to "DRON CAZADOR"
         ),
         eventBadges = mapOf(
             RandomEventType.RAIN_STORM to "+50% PUNTOS",
@@ -601,7 +720,28 @@ object GameStrings {
             RandomEventType.TREASURE_DRONE to "LLUVIA DE ORO",
             RandomEventType.TAILWIND_SURGE to "BAJA GRAVEDAD",
             RandomEventType.ROADWORK_GAUNTLET to "PREMIO ESCUDO",
-            RandomEventType.CITY_BLACKOUT to "2× MONEDAS"
+            RandomEventType.CITY_BLACKOUT to "2× MONEDAS",
+            RandomEventType.DRONE_PURSUIT to "JEFE · +400"
+        ),
+        achievementNames = mapOf(
+            AchievementId.FIRST_FLIGHT to "Primer Despegue",
+            AchievementId.SKY_ACROBAT to "Acróbata Aéreo",
+            AchievementId.GRAZE_MASTER to "Maestro del Roce",
+            AchievementId.GATE_GENIUS to "Genio de Portales",
+            AchievementId.BOSS_ESCAPER to "Fuga Imposible",
+            AchievementId.WORLD_TRAVELER to "Viajero Mundial",
+            AchievementId.HANGAR_COLLECTOR to "Coleccionista",
+            AchievementId.HIGH_ROLLER to "Piloto As"
+        ),
+        achievementDescs = mapOf(
+            AchievementId.FIRST_FLIGHT to "Completa tu primera carrera",
+            AchievementId.SKY_ACROBAT to "Cruza 10 anillos aéreos",
+            AchievementId.GRAZE_MASTER to "Logra 15 roces justos",
+            AchievementId.GATE_GENIUS to "Resuelve 10 portales",
+            AchievementId.BOSS_ESCAPER to "Escapa de 2 drones cazadores",
+            AchievementId.WORLD_TRAVELER to "Visita las 5 ciudades",
+            AchievementId.HANGAR_COLLECTOR to "Desbloquea 3 naves en el Hangar",
+            AchievementId.HIGH_ROLLER to "Alcanza 10.000 puntos en una carrera"
         ),
         qualityNames = mapOf(
             GraphicsQuality.LOW to "BAJA",
@@ -622,7 +762,10 @@ object GameStrings {
             CalloutKind.CITY_ARRIVED to "LLEGANDO A",
             CalloutKind.POWERUP_PICKED to "",
             CalloutKind.EVENT_STARTED to "EVENTO",
-            CalloutKind.EVENT_CLEARED to "EVENTO SUPERADO"
+            CalloutKind.EVENT_CLEARED to "EVENTO SUPERADO",
+            CalloutKind.RAMP_LAUNCH to "¡DESPEGUE EN RAMPA!",
+            CalloutKind.SKY_RING_COMBO to "ANILLO AÉREO",
+            CalloutKind.BOSS_ESCAPED to "¡DRON EVADIDO!"
         )
     )
 
@@ -644,6 +787,7 @@ object GameStrings {
                 MissionKind.SOLVE_GATES -> "$t geçit bulmacası çöz"
                 MissionKind.CLOSE_CALLS -> "$t kez kıl payı geç"
                 MissionKind.SURVIVE_EVENTS -> "$t rastgele olayı atlat"
+                MissionKind.PASS_SKY_RINGS -> "$t hava halkasından geç"
             }
             AppLanguage.EN -> when (item.kind) {
                 MissionKind.COLLECT_COINS -> "Collect $t coins"
@@ -653,6 +797,7 @@ object GameStrings {
                 MissionKind.SOLVE_GATES -> "Solve $t transit gates"
                 MissionKind.CLOSE_CALLS -> "Score $t close calls"
                 MissionKind.SURVIVE_EVENTS -> "Survive $t street events"
+                MissionKind.PASS_SKY_RINGS -> "Fly through $t sky rings"
             }
             AppLanguage.DE -> when (item.kind) {
                 MissionKind.COLLECT_COINS -> "$t Münzen sammeln"
@@ -662,6 +807,7 @@ object GameStrings {
                 MissionKind.SOLVE_GATES -> "$t Tor-Rätsel lösen"
                 MissionKind.CLOSE_CALLS -> "$t knappe Manöver"
                 MissionKind.SURVIVE_EVENTS -> "$t Ereignisse meistern"
+                MissionKind.PASS_SKY_RINGS -> "Durch $t Luftringe fliegen"
             }
             AppLanguage.ES -> when (item.kind) {
                 MissionKind.COLLECT_COINS -> "Recoge $t monedas"
@@ -671,6 +817,7 @@ object GameStrings {
                 MissionKind.SOLVE_GATES -> "Resuelve $t portales"
                 MissionKind.CLOSE_CALLS -> "Haz $t roces justos"
                 MissionKind.SURVIVE_EVENTS -> "Supera $t eventos"
+                MissionKind.PASS_SKY_RINGS -> "Cruza $t anillos aéreos"
             }
         }
     }

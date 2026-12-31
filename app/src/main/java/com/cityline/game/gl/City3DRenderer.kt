@@ -27,13 +27,15 @@ class City3DRenderer(
 
     private var nativeHandle: Long = 0L
 
-    private val headerBuf = FloatArray(32)
-    private val paletteBuf = IntArray(25)
+    private val headerBuf = FloatArray(42)
+    private val paletteBuf = IntArray(26)
     private val buildingsBuf = FloatArray(64 * 7)
     private val propsBuf = FloatArray(64 * 3)
     private val obstaclesBuf = FloatArray(48 * 9)
     private val coinsBuf = FloatArray(96 * 5)
     private val powerUpsBuf = FloatArray(16 * 5)
+    private val rampsBuf = FloatArray(12 * 5)
+    private val ringsBuf = FloatArray(24 * 5)
     private val outGateProj = FloatArray(9)
 
     private var lastFrameNanos = 0L
@@ -45,6 +47,8 @@ class City3DRenderer(
     private var prevRunCoins = 0
     private var prevPuzzles = 0
     private var prevShield = 0
+    private var prevSkyRings = 0
+    private var prevBossesEscaped = 0
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         if (nativeHandle == 0L) {
@@ -134,15 +138,24 @@ class City3DRenderer(
         if (engine.puzzlesSolved > prevPuzzles) {
             NativeEngineBridge.nativeEmitBurst(nativeHandle, 2, 0f, 0.9f, PerspectiveProjector.PLAYER_Z + 3f, 0xFFFFB703.toInt(), 0xFF2EC4B6.toInt())
         }
+        if (engine.runSkyRingsPassed > prevSkyRings) {
+            NativeEngineBridge.nativeEmitBurst(nativeHandle, 2, p.x, p.y + 0.35f, PerspectiveProjector.PLAYER_Z, 0xFFFFD43B.toInt(), 0xFF38BDF8.toInt())
+        }
+        if (engine.runBossesEscaped > prevBossesEscaped) {
+            NativeEngineBridge.nativeEmitBurst(nativeHandle, 2, 0f, 1.1f, PerspectiveProjector.PLAYER_Z + 2f, 0xFFFFD166.toInt(), 0xFF2EC4B6.toInt())
+        }
         if (p.shieldCount < prevShield && engine.phase == GamePhase.PLAYING) {
             NativeEngineBridge.nativeEmitBurst(nativeHandle, 1, p.x, p.y + 0.4f, PerspectiveProjector.PLAYER_Z, pal.vehicleBodyA, pal.barricadeYellow)
         }
         prevRunCoins = engine.runCoins
         prevPuzzles = engine.puzzlesSolved
         prevShield = p.shieldCount
+        prevSkyRings = engine.runSkyRingsPassed
+        prevBossesEscaped = engine.runBossesEscaped
 
         val tGate = engine.activeTransitGate
         val bGate = engine.activeBorderGate
+        val boss = engine.bossDrone
         headerBuf[0] = dt
         headerBuf[1] = engine.worldTime
         headerBuf[2] = engine.roadScroll
@@ -175,6 +188,16 @@ class City3DRenderer(
         headerBuf[29] = engine.treasureDrone.y
         headerBuf[30] = engine.treasureDrone.z
         headerBuf[31] = if (engine.phase == GamePhase.PLAYING || engine.phase == GamePhase.TITLE) 1f else 0f
+        headerBuf[32] = if (engine.hangarShowcaseActive && engine.phase == GamePhase.TITLE) 1f else 0f
+        headerBuf[33] = engine.hangarPreviewCraft.chassisStyle.toFloat()
+        headerBuf[34] = engine.hangarYawDeg
+        headerBuf[35] = if (boss.active) 1f else 0f
+        headerBuf[36] = boss.x
+        headerBuf[37] = boss.y
+        headerBuf[38] = boss.z
+        headerBuf[39] = boss.lockTimer
+        headerBuf[40] = boss.targetLaneX
+        headerBuf[41] = 0f
 
         paletteBuf[0] = pal.skyTop
         paletteBuf[1] = pal.skyMid
@@ -201,6 +224,7 @@ class City3DRenderer(
         paletteBuf[22] = pal.uiAccent
         paletteBuf[23] = engine.screenFlashColor
         paletteBuf[24] = engine.profile.selectedCraft.thrusterColor
+        paletteBuf[25] = engine.hangarPreviewCraft.thrusterColor
 
         var bCount = 0
         for (b in engine.buildings) {
@@ -266,6 +290,30 @@ class City3DRenderer(
             puCount++
         }
 
+        var rCount = 0
+        for (r in engine.jumpRamps) {
+            if (rCount >= 12) break
+            val off = rCount * 5
+            rampsBuf[off] = r.x
+            rampsBuf[off + 1] = r.z
+            rampsBuf[off + 2] = r.halfWidth
+            rampsBuf[off + 3] = r.height
+            rampsBuf[off + 4] = r.length
+            rCount++
+        }
+
+        var ringCount = 0
+        for (rg in engine.skyRings) {
+            if (rg.collected || ringCount >= 24) continue
+            val off = ringCount * 5
+            ringsBuf[off] = rg.x
+            ringsBuf[off + 1] = rg.y
+            ringsBuf[off + 2] = rg.z
+            ringsBuf[off + 3] = rg.radius
+            ringsBuf[off + 4] = rg.phase
+            ringCount++
+        }
+
         NativeEngineBridge.nativeRenderFrame(
             nativeHandle,
             headerBuf,
@@ -275,6 +323,8 @@ class City3DRenderer(
             obstaclesBuf, oCount,
             coinsBuf, cCount,
             powerUpsBuf, puCount,
+            rampsBuf, rCount,
+            ringsBuf, ringCount,
             outGateProj
         )
 

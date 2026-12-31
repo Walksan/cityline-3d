@@ -152,6 +152,9 @@ public:
     GlMesh octaSphere;
     GlMesh roadPlane;
     GlMesh cityVehicle;
+    GlMesh rampMesh;
+    GlMesh ringTorus;
+    GlMesh bossDroneMesh;
     GlMesh hoverCrafts[4];
     GLuint quadVbo = 0;
 
@@ -163,6 +166,9 @@ public:
         octaSphere = buildIcosphereSub1();
         roadPlane = buildRoadPlane();
         cityVehicle = buildCityVehicle();
+        rampMesh = buildRampMesh();
+        ringTorus = buildRingTorus(20, 8, 1.0f, 0.135f);
+        bossDroneMesh = buildBossDroneMesh();
         hoverCrafts[0] = buildHoverCraft(0, 0xFFF4F6FA, 0xFFE6513B, 0xFF1D3557, 0xFF38BDF8);
         hoverCrafts[1] = buildHoverCraft(1, 0xFF1E3A5F, 0xFFFFB703, 0xFF90E0EF, 0xFFFF9F1C);
         hoverCrafts[2] = buildHoverCraft(2, 0xFF232B38, 0xFF2EC4B6, 0xFF0F172A, 0xFF2EC4B6);
@@ -185,6 +191,9 @@ public:
         octaSphere.destroy();
         roadPlane.destroy();
         cityVehicle.destroy();
+        rampMesh.destroy();
+        ringTorus.destroy();
+        bossDroneMesh.destroy();
         for (auto& c : hoverCrafts) c.destroy();
         if (quadVbo != 0) {
             glDeleteBuffers(1, &quadVbo);
@@ -342,6 +351,104 @@ private:
 
         mb.box(-0.09f, 0.155f, tailZ + 0.03f, 0.046f, 0.046f, 0.05f, tr, tg, tb);
         mb.box(0.09f, 0.155f, tailZ + 0.03f, 0.046f, 0.046f, 0.05f, tr, tg, tb);
+        return mb.upload();
+    }
+
+    /**
+     * 3D Sloped Aerospace Launch Ramp:
+     * Entry lip faces +Z (toward approaching player) at y=0.02, rising cleanly to launch edge at z=-0.5, y=1.0.
+     */
+    GlMesh buildRampMesh() {
+        MeshBuilder mb;
+        float x0 = -0.5f, x1 = 0.5f;
+        float zFront = 0.5f, zBack = -0.5f;
+        float yLow = 0.02f, yHigh = 1.0f;
+
+        // Sloped top launch deck (dark carbon-titanium with subtle sheen)
+        mb.quad(x0, yLow, zFront, x1, yLow, zFront, x1, yHigh, zBack, x0, yHigh, zBack, 0.28f, 0.36f, 0.48f);
+
+        // Glowing center boost lane strip slightly above slope
+        mb.quad(-0.18f, yLow + 0.025f, zFront - 0.04f,
+                 0.18f, yLow + 0.025f, zFront - 0.04f,
+                 0.18f, yHigh + 0.025f, zBack + 0.02f,
+                -0.18f, yHigh + 0.025f, zBack + 0.02f, 0.22f, 0.78f, 0.98f);
+
+        // Rear vertical steel bulkhead (at z = -0.5)
+        mb.quad(x1, 0.0f, zBack, x0, 0.0f, zBack, x0, yHigh, zBack, x1, yHigh, zBack, 0.16f, 0.21f, 0.30f);
+
+        // Left & right triangular wedge side walls
+        mb.tri(x0, 0.0f, zBack, x0, 0.0f, zFront, x0, yHigh, zBack, 0.18f, 0.24f, 0.34f);
+        mb.tri(x1, 0.0f, zFront, x1, 0.0f, zBack, x1, yHigh, zBack, 0.18f, 0.24f, 0.34f);
+
+        // Raised safety guard rails along left and right sloped edges
+        for (float sx : {-0.46f, 0.46f}) {
+            mb.quad(sx - 0.04f, yLow + 0.06f, zFront,
+                    sx + 0.04f, yLow + 0.06f, zFront,
+                    sx + 0.04f, yHigh + 0.10f, zBack,
+                    sx - 0.04f, yHigh + 0.10f, zBack, 1.0f, 0.72f, 0.10f);
+        }
+        return mb.upload();
+    }
+
+    /**
+     * Smooth 3D Torus Ring lying in the XY plane (hole along Z axis)
+     * so the Hover-Craft flies straight through aerial Sky-Rings, and can also be
+     * rotated 90 deg X to form holographic Hangar turntable & laser target rings!
+     */
+    GlMesh buildRingTorus(int majorSegs, int minorSegs, float majorR, float minorR) {
+        MeshBuilder mb;
+        auto torusPt = [&](float u, float v) -> Vec3 {
+            float cu = std::cos(u), su = std::sin(u);
+            float cv = std::cos(v), sv = std::sin(v);
+            float r = majorR + minorR * cv;
+            return {r * cu, r * su, minorR * sv};
+        };
+        for (int i = 0; i < majorSegs; ++i) {
+            float u1 = (static_cast<float>(i) / majorSegs) * 2.0f * kPi;
+            float u2 = (static_cast<float>(i + 1) / majorSegs) * 2.0f * kPi;
+            for (int j = 0; j < minorSegs; ++j) {
+                float v1 = (static_cast<float>(j) / minorSegs) * 2.0f * kPi;
+                float v2 = (static_cast<float>(j + 1) / minorSegs) * 2.0f * kPi;
+                Vec3 p00 = torusPt(u1, v1);
+                Vec3 p10 = torusPt(u2, v1);
+                Vec3 p11 = torusPt(u2, v2);
+                Vec3 p01 = torusPt(u1, v2);
+                mb.quad(p00.x, p00.y, p00.z,
+                        p10.x, p10.y, p10.z,
+                        p11.x, p11.y, p11.z,
+                        p01.x, p01.y, p01.z, 1.0f, 1.0f, 1.0f);
+            }
+        }
+        return mb.upload();
+    }
+
+    /**
+     * Menacing 3D Interceptor / Police Patrol Boss Drone.
+     * Armored dark-navy hull, crimson enforcement trim, swept twin rotor pods,
+     * front scanner visor, and ventral laser emitter turret.
+     */
+    GlMesh buildBossDroneMesh() {
+        MeshBuilder mb;
+        // Core armored fuselage
+        mb.box(0.0f, 0.0f, 0.0f, 0.36f, 0.14f, 0.32f, 0.14f, 0.18f, 0.27f);
+        // Sloped armored nose facing +Z (toward player)
+        mb.tri(0.0f, -0.02f, 0.56f, -0.32f, 0.13f, 0.30f, 0.32f, 0.13f, 0.30f, 0.19f, 0.24f, 0.34f);
+        mb.tri(0.0f, -0.02f, 0.56f, 0.32f, -0.12f, 0.30f, -0.32f, -0.12f, 0.30f, 0.11f, 0.14f, 0.21f);
+        mb.tri(0.0f, -0.02f, 0.56f, 0.32f, 0.13f, 0.30f, 0.32f, -0.12f, 0.30f, 0.15f, 0.19f, 0.28f);
+        mb.tri(0.0f, -0.02f, 0.56f, -0.32f, -0.12f, 0.30f, -0.32f, 0.13f, 0.30f, 0.15f, 0.19f, 0.28f);
+
+        // Enforcement white & crimson top armor plating
+        mb.box(0.0f, 0.15f, -0.02f, 0.28f, 0.04f, 0.24f, 0.88f, 0.91f, 0.96f);
+        mb.box(0.0f, 0.03f, 0.35f, 0.22f, 0.045f, 0.05f, 0.92f, 0.22f, 0.28f);
+
+        // Swept interceptor wings & twin turbine nacelles
+        mb.sweptWing(-1.0f, 0.32f, -0.24f, 0.22f, 0.82f, -0.10f, 0.20f, 0.02f, 0.08f, 0.16f, 0.20f, 0.29f);
+        mb.sweptWing(1.0f, 0.32f, -0.24f, 0.22f, 0.82f, -0.10f, 0.20f, 0.02f, 0.08f, 0.16f, 0.20f, 0.29f);
+        mb.box(-0.78f, 0.06f, 0.05f, 0.12f, 0.10f, 0.28f, 0.22f, 0.27f, 0.36f);
+        mb.box(0.78f, 0.06f, 0.05f, 0.12f, 0.10f, 0.28f, 0.22f, 0.27f, 0.36f);
+
+        // Ventral laser lock turret pod
+        mb.box(0.0f, -0.18f, 0.06f, 0.13f, 0.07f, 0.14f, 0.10f, 0.13f, 0.18f);
         return mb.upload();
     }
 };

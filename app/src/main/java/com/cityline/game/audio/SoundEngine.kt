@@ -16,6 +16,7 @@ class SoundEngine {
     private val executor = Executors.newSingleThreadExecutor()
     private val sampleRate = 22050
     private var coinStreak = 0
+    private var ringStreak = 0
     private val coinNotes = floatArrayOf(659.25f, 783.99f, 880.00f, 1046.50f, 1174.66f, 1318.51f)
 
     fun play(event: GameEvent) {
@@ -28,23 +29,31 @@ class SoundEngine {
                         coinStreak++
                         playTone(freq, 90, 0.19f)
                     }
-                    GameEvent.POWERUP_COLLECTED -> {
-                        playChord(floatArrayOf(523.25f, 659.25f, 783.99f, 1046.5f), 250, 0.23f)
+                    GameEvent.POWERUP_COLLECTED, GameEvent.ACHIEVEMENT_CLAIMED -> {
+                        playChord(floatArrayOf(523.25f, 659.25f, 783.99f, 1046.5f), 260, 0.24f)
                     }
                     GameEvent.JUMP -> playSweep(260f, 620f, 115, 0.16f)
+                    GameEvent.RAMP_LAUNCH -> {
+                        ringStreak = 0
+                        playSweep(240f, 960f, 220, 0.24f)
+                    }
+                    GameEvent.SKY_RING_PASSED -> {
+                        val freq = coinNotes[(ringStreak + 2) % coinNotes.size] * 1.12f
+                        ringStreak++
+                        playChord(floatArrayOf(freq, freq * 1.5f), 160, 0.22f)
+                    }
                     GameEvent.SLIDE -> playSweep(340f, 140f, 100, 0.15f)
                     GameEvent.LAND -> playTone(140f, 55, 0.12f)
                     GameEvent.CLOSE_CALL -> playTone(1396.9f, 140, 0.21f)
                     GameEvent.PUZZLE_OPEN -> playChord(floatArrayOf(392.0f, 523.25f), 200, 0.18f)
                     GameEvent.PUZZLE_TAP -> playTone(622.25f, 70, 0.18f)
                     GameEvent.PUZZLE_SUCCESS, GameEvent.CITY_TRANSITION,
-                    GameEvent.MISSION_SET_COMPLETE, GameEvent.RANDOM_EVENT_CLEAR -> {
+                    GameEvent.MISSION_SET_COMPLETE, GameEvent.RANDOM_EVENT_CLEAR, GameEvent.BOSS_ESCAPED -> {
                         coinStreak = 0
-                        playChord(floatArrayOf(523.25f, 659.25f, 783.99f, 1046.5f), 310, 0.24f)
+                        playChord(floatArrayOf(523.25f, 659.25f, 783.99f, 1046.5f), 340, 0.25f)
                     }
-                    GameEvent.RANDOM_EVENT_START -> {
-                        playSweep(300f, 540f, 220, 0.20f)
-                    }
+                    GameEvent.RANDOM_EVENT_START -> playSweep(300f, 540f, 220, 0.20f)
+                    GameEvent.BOSS_LOCK_FIRE -> playSweep(880f, 210f, 160, 0.22f)
                     GameEvent.REVIVE_USED -> playSweep(340f, 880f, 240, 0.22f)
                     GameEvent.PUZZLE_FAIL, GameEvent.SHIELD_BREAK, GameEvent.CRASH_OFFER_REVIVE -> {
                         coinStreak = 0

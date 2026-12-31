@@ -55,6 +55,10 @@ object NativeEngineBridge {
         cCount: Int,
         powerUps: FloatArray,
         puCount: Int,
+        ramps: FloatArray,
+        rCount: Int,
+        rings: FloatArray,
+        ringCount: Int,
         outGateProj: FloatArray
     ): Int
 }

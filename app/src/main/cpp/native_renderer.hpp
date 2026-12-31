@@ -127,46 +127,59 @@ public:
         const float* obstacles, int oCount,
         const float* coins, int cCount,
         const float* powerUps, int puCount,
+        const float* ramps, int rCount,
+        const float* rings, int ringCount,
         float* outGateProj
     ) {
-        const float dt             = header[0];
-        const float worldTime      = header[1];
-        const float roadScroll     = header[2];
-        const float speed          = header[3];
-        const float playerX        = header[4];
-        const float playerY        = header[5];
-        const float playerZ        = header[6];
-        const float bankAngle      = header[7];
-        const float pitchAngle     = header[8];
-        const float hoverPhase     = header[9];
-        const int   isSliding      = static_cast<int>(header[10]);
-        const int   shieldCount    = static_cast<int>(header[11]);
-        const int   hasTurbo       = static_cast<int>(header[12]);
-        const float invulnTimer    = header[13];
-        const int   craftStyle     = std::clamp(static_cast<int>(header[14]), 0, 3);
-        const int   cityId         = std::clamp(static_cast<int>(header[15]), 0, 4);
-        const int   quality        = std::clamp(static_cast<int>(header[16]), 0, 2);
-        const int   cameraMode     = std::clamp(static_cast<int>(header[17]), 0, 2);
-        const float rainIntensity  = header[18];
-        const float blackout       = header[19];
-        const float shakeIntensity = header[20];
-        const float flashAlpha     = header[21];
-        const int   flashColor     = palette[23];
-        const float transitGateZ   = header[23];
-        const float borderGateZ    = header[24];
-        const float borderSpread   = header[25];
-        const int   borderOpened   = static_cast<int>(header[26]);
-        const int   droneActive    = static_cast<int>(header[27]);
-        const float droneX         = header[28];
-        const float droneY         = header[29];
-        const float droneZ         = header[30];
-        const int   isPlaying      = static_cast<int>(header[31]);
-        const int   thrusterHex    = palette[24];
+        const float dt               = header[0];
+        const float worldTime        = header[1];
+        const float roadScroll       = header[2];
+        const float speed            = header[3];
+        const float playerX          = header[4];
+        const float playerY          = header[5];
+        const float playerZ          = header[6];
+        const float bankAngle        = header[7];
+        const float pitchAngle       = header[8];
+        const float hoverPhase       = header[9];
+        const int   isSliding        = static_cast<int>(header[10]);
+        const int   shieldCount      = static_cast<int>(header[11]);
+        const int   hasTurbo         = static_cast<int>(header[12]);
+        const float invulnTimer      = header[13];
+        const int   craftStyle       = std::clamp(static_cast<int>(header[14]), 0, 3);
+        const int   cityId           = std::clamp(static_cast<int>(header[15]), 0, 4);
+        const int   quality          = std::clamp(static_cast<int>(header[16]), 0, 2);
+        const int   cameraMode       = std::clamp(static_cast<int>(header[17]), 0, 2);
+        const float rainIntensity    = header[18];
+        const float blackout         = header[19];
+        const float shakeIntensity   = header[20];
+        const float flashAlpha       = header[21];
+        const int   flashColor       = palette[23];
+        const float transitGateZ     = header[23];
+        const float borderGateZ      = header[24];
+        const float borderSpread     = header[25];
+        const int   borderOpened     = static_cast<int>(header[26]);
+        const int   droneActive      = static_cast<int>(header[27]);
+        const float droneX           = header[28];
+        const float droneY           = header[29];
+        const float droneZ           = header[30];
+        const int   isPlaying        = static_cast<int>(header[31]);
+        const int   hangarActive     = static_cast<int>(header[32]);
+        const int   hangarCraftStyle = std::clamp(static_cast<int>(header[33]), 0, 3);
+        const float hangarYawDeg     = header[34];
+        const int   bossActive       = static_cast<int>(header[35]);
+        const float bossX            = header[36];
+        const float bossY            = header[37];
+        const float bossZ            = header[38];
+        const float bossLockTimer    = header[39];
+        const float bossTargetLaneX  = header[40];
 
-        if (isPlaying > 0) {
+        const int   thrusterHex      = palette[24];
+        const int   hangarThrustHex  = palette[25];
+
+        if (isPlaying > 0 && hangarActive == 0) {
             particles_.emitThrusterStream(playerX, playerY, -playerZ, bankAngle, thrusterHex, hasTurbo > 0, quality);
         }
-        particles_.update(dt, isPlaying > 0 ? speed : 0.0f);
+        particles_.update(dt, (isPlaying > 0 && hangarActive == 0) ? speed : 0.0f);
 
         const bool useBloomPipeline = (quality >= 1) && fboReady_;
         if (useBloomPipeline) {
@@ -180,40 +193,56 @@ public:
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
         // 1. Sky Dome
-        drawSkyDome(palette, playerX, rainIntensity, blackout, worldTime);
+        drawSkyDome(palette, hangarActive > 0 ? 0.0f : playerX, rainIntensity, blackout, worldTime);
 
-        // 2. Dynamic 3D Chase Camera
+        // 2. Dynamic 3D Camera (Hangar Showroom vs Chase Gameplay)
         float aspect = static_cast<float>(viewW_) / static_cast<float>(viewH_);
         float speedNorm = std::clamp((speed - 18.8f) / 18.5f, 0.0f, 1.0f);
-        float turboFov = (hasTurbo > 0) ? 10.0f : 0.0f;
-        float baseFov = (cameraMode == 0) ? (59.0f + speedNorm * 7.5f + turboFov)
-                      : (cameraMode == 1) ? (67.0f + turboFov * 0.7f)
-                                          : (56.0f + speedNorm * 4.0f);
-        Mat4 proj = Mat4::perspective(baseFov, aspect, 0.35f, 135.0f);
 
-        float shakeAmp = shakeIntensity * 0.14f;
-        float shakeX = (shakeAmp > 0.002f) ? std::sin(worldTime * 54.0f) * shakeAmp : 0.0f;
-        float shakeY = (shakeAmp > 0.002f) ? std::cos(worldTime * 61.0f) * shakeAmp * 0.7f : 0.0f;
+        float camX, camY, camZ;
+        Mat4 proj, view;
+        if (hangarActive > 0) {
+            proj = Mat4::perspective(44.0f, aspect, 0.25f, 135.0f);
+            camX = 0.0f;
+            camY = 1.06f;
+            camZ = -0.68f;
+            // Frame the turntable craft cleanly in the upper-middle transparent Hangar showcase window
+            view = Mat4::lookAt(
+                {camX, camY, camZ},
+                {0.0f, 0.24f, -3.20f},
+                {0.0f, 1.0f, 0.0f}
+            );
+        } else {
+            float turboFov = (hasTurbo > 0) ? 10.0f : 0.0f;
+            float baseFov = (cameraMode == 0) ? (59.0f + speedNorm * 7.5f + turboFov)
+                          : (cameraMode == 1) ? (67.0f + turboFov * 0.7f)
+                                              : (56.0f + speedNorm * 4.0f);
+            proj = Mat4::perspective(baseFov, aspect, 0.35f, 135.0f);
 
-        float camX = playerX * 0.42f + shakeX;
-        float camY = 2.08f + playerY * 0.42f + shakeY;
-        float camZ = 0.28f;
-        float lookY = 0.92f + playerY * 0.22f;
-        if (cameraMode == 1) {
-            camY = 1.50f + playerY * 0.48f + shakeY;
-            camZ = -0.35f;
-            lookY = 0.80f + playerY * 0.28f;
-        } else if (cameraMode == 2) {
-            camY = 2.86f + playerY * 0.34f + shakeY;
-            camZ = 1.05f;
-            lookY = 0.98f + playerY * 0.18f;
+            float shakeAmp = shakeIntensity * 0.14f;
+            float shakeX = (shakeAmp > 0.002f) ? std::sin(worldTime * 54.0f) * shakeAmp : 0.0f;
+            float shakeY = (shakeAmp > 0.002f) ? std::cos(worldTime * 61.0f) * shakeAmp * 0.7f : 0.0f;
+
+            camX = playerX * 0.42f + shakeX;
+            camY = 2.08f + playerY * 0.42f + shakeY;
+            camZ = 0.28f;
+            float lookY = 0.92f + playerY * 0.22f;
+            if (cameraMode == 1) {
+                camY = 1.50f + playerY * 0.48f + shakeY;
+                camZ = -0.35f;
+                lookY = 0.80f + playerY * 0.28f;
+            } else if (cameraMode == 2) {
+                camY = 2.86f + playerY * 0.34f + shakeY;
+                camZ = 1.05f;
+                lookY = 0.98f + playerY * 0.18f;
+            }
+            float rollRad = (cameraMode == 0) ? (-bankAngle * 0.062f) : 0.0f;
+            view = Mat4::lookAt(
+                {camX, camY, camZ},
+                {camX * 0.45f, lookY, -24.0f},
+                {std::sin(rollRad), std::cos(rollRad), 0.0f}
+            );
         }
-        float rollRad = (cameraMode == 0) ? (-bankAngle * 0.062f) : 0.0f;
-        Mat4 view = Mat4::lookAt(
-            {camX, camY, camZ},
-            {camX * 0.45f, lookY, -24.0f},
-            {std::sin(rollRad), std::cos(rollRad), 0.0f}
-        );
         vp_ = mul(proj, view);
 
         // 3. Bind PBR World Shader & Environment Uniforms
@@ -233,8 +262,13 @@ public:
         glUniform1f(uRoadScroll_, roadScroll);
         glUniform1f(uRain_, rainIntensity);
         glUniform1f(uBlackout_, blackout);
-        glUniform3f(uPlayerPos_, playerX, playerY, -playerZ);
-        setUniformColor3(uThrusterColor_, hasTurbo > 0 ? 0xFFFF9F1C : thrusterHex);
+        if (hangarActive > 0) {
+            glUniform3f(uPlayerPos_, 0.0f, 0.46f, -3.20f);
+            setUniformColor3(uThrusterColor_, hangarThrustHex);
+        } else {
+            glUniform3f(uPlayerPos_, playerX, playerY, -playerZ);
+            setUniformColor3(uThrusterColor_, hasTurbo > 0 ? 0xFFFF9F1C : thrusterHex);
+        }
         setUniformColor3(uWinLit_, palette[10]);
         setUniformColor3(uAsphalt_, palette[15]);
         setUniformColor3(uSidewalk_, palette[13]);
@@ -294,115 +328,167 @@ public:
             }
         }
 
-        // 8. Bind Aerospace Titanium & Carbon-Fiber Hull PBR Set (Slot 7) for Vehicles & Hover-Craft!
+        // 8. Bind Aerospace Titanium & Carbon-Fiber Hull PBR Set (Slot 7)
         bindPrimaryPbrSlot(7);
-        for (int i = 0; i < oCount; ++i) {
-            const float* o = obstacles + i * 9;
-            int kind = static_cast<int>(o[0]);
-            float ox = o[1], oz = -o[2], hw = o[3], oh = o[4], bottomClear = o[5], od = o[6];
-            int colorVar = static_cast<int>(o[7]);
-            if (o[2] < -2.0f || o[2] > 84.0f) continue;
 
-            if (kind == 0 || kind == 3) {
-                int vCol = (colorVar == 0) ? palette[18] : palette[19];
-                drawMesh(meshes_.octaSphere, trsBox(ox, 0.015f, oz, hw * 2.25f, 0.01f, od * 1.08f), 3, 0x77000000);
-                drawMesh(meshes_.cityVehicle, trsBox(ox, 0.0f, oz, hw * 2.0f, oh, od), 4, vCol);
-                float fz = oz + od * 0.51f;
-                drawMesh(meshes_.unitBox, trsBox(ox - hw * 0.62f, oh * 0.34f, fz, 0.095f, 0.085f, 0.04f), 3, 0xFFFFF6C8);
-                drawMesh(meshes_.unitBox, trsBox(ox + hw * 0.62f, oh * 0.34f, fz, 0.095f, 0.085f, 0.04f), 3, 0xFFFFF6C8);
-            } else if (kind == 1) {
-                drawMesh(meshes_.unitBox, trsBox(ox - hw + 0.08f, 0.0f, oz, 0.08f, oh, 0.12f), 0, palette[21]);
-                drawMesh(meshes_.unitBox, trsBox(ox + hw - 0.08f, 0.0f, oz, 0.08f, oh, 0.12f), 0, palette[21]);
-                drawMesh(meshes_.unitBox, trsBox(ox, 0.14f, oz, hw * 2.0f, oh - 0.14f, od * 0.72f), 0, palette[20]);
-                drawMesh(meshes_.octaSphere, trsBox(ox - hw + 0.08f, oh + 0.04f, oz, 0.09f, 0.08f, 0.09f), 3, 0xFFFF4D5A);
-                drawMesh(meshes_.octaSphere, trsBox(ox + hw - 0.08f, oh + 0.04f, oz, 0.09f, 0.08f, 0.09f), 3, 0xFFFF4D5A);
-            } else {
-                drawMesh(meshes_.unitBox, trsBox(ox - hw + 0.05f, 0.0f, oz, 0.10f, oh, 0.14f), 0, palette[21]);
-                drawMesh(meshes_.unitBox, trsBox(ox + hw - 0.05f, 0.0f, oz, 0.10f, oh, 0.14f), 0, palette[21]);
-                drawMesh(meshes_.unitBox, trsBox(ox, bottomClear, oz, hw * 2.0f, oh - bottomClear, od * 0.75f), 0, palette[12]);
-                drawMesh(meshes_.unitBox, trsBox(ox, bottomClear, oz + od * 0.39f, hw * 1.92f, 0.075f, 0.04f), 3, 0xFFFFD43B);
-            }
-        }
-
-        // 9. Spinning 3D Metallic Gold Coins
-        float coinSpin = worldTime * 195.0f;
-        for (int i = 0; i < cCount; ++i) {
-            const float* c = coins + i * 5;
-            float cx = c[0], cy = c[1], cz = c[2], phase = c[3], val = c[4];
-            if (cz < 0.2f || cz > 76.0f) continue;
-            float bob = std::sin(worldTime * 4.5f + phase) * 0.06f;
-            float s = (val > 1.5f) ? 0.35f : 0.27f;
-            Mat4 m = mul(Mat4::translate(cx, cy + bob, -cz),
-                     mul(Mat4::rotateY(coinSpin + phase * 57.0f), Mat4::scale(s, s, s)));
-            drawMesh(meshes_.coinDisc, m, 5, 0xFFFFD43B);
-        }
-
-        // 10. 3D Glowing Power-Up Orbs
-        const uint32_t puCols[5] = {0xFFE63946u, 0xFF2EC4B6u, 0xFF3A86FFu, 0xFF38BDF8u, 0xFFFF9F1Cu};
-        for (int i = 0; i < puCount; ++i) {
-            const float* pu = powerUps + i * 5;
-            int type = std::clamp(static_cast<int>(pu[0]), 0, 4);
-            float px = pu[1], py = pu[2], pz = pu[3], phase = pu[4];
-            if (pz < 0.2f || pz > 76.0f) continue;
-            float bob = std::sin(worldTime * 4.2f + phase) * 0.09f;
-            Mat4 m = mul(Mat4::translate(px, py + bob, -pz),
-                     mul(Mat4::rotateY(worldTime * 130.0f), Mat4::scale(0.44f, 0.44f, 0.44f)));
-            drawMesh(meshes_.octaSphere, m, 3, static_cast<int>(puCols[type]));
-        }
-
-        // 11. 3D Golden Cargo Drone
-        if (droneActive > 0) {
-            float dz = -droneZ;
-            drawMesh(meshes_.unitBox, trsBox(droneX, droneY, dz, 0.58f, 0.22f, 0.44f), 4, 0xFFFFC300);
-            drawMesh(meshes_.octaSphere, trsBox(droneX, droneY - 0.08f, dz, 0.28f, 0.14f, 0.28f), 3, 0xFFFFF3B0);
-            for (float rx : {-0.44f, 0.44f}) {
-                Mat4 rm = mul(Mat4::translate(droneX + rx, droneY + 0.19f, dz),
-                          mul(Mat4::rotateY(worldTime * 780.0f), Mat4::scale(0.36f, 0.03f, 0.08f)));
-                drawMesh(meshes_.unitBox, rm, 3, 0xFF38BDF8);
-            }
-        }
-
-        // 12. 3D Overhead Highway Split Gate + Screen Projection
         for (int i = 0; i < 9; ++i) outGateProj[i] = -1.0f;
-        if (transitGateZ > 0.4f && transitGateZ < 82.0f) {
-            float gz = -transitGateZ;
-            for (float px : {-1.06f, -0.34f, 0.34f, 1.06f}) {
-                drawMesh(meshes_.unitBox, trsBox(px, 0.0f, gz, 0.10f, 1.90f, 0.18f), 0, palette[21]);
-            }
-            drawMesh(meshes_.unitBox, trsBox(0.0f, 1.90f, gz, 2.26f, 0.65f, 0.24f), 0, palette[21]);
-            drawMesh(meshes_.unitBox, trsBox(0.0f, 2.55f, gz, 2.28f, 0.09f, 0.26f), 3, 0xFFFFC300);
 
-            if (transitGateZ > playerZ + 1.2f && transitGateZ < 58.0f) {
-                const float laneXs[3] = {-0.64f, 0.0f, 0.64f};
-                for (int k = 0; k < 3; ++k) {
-                    projectPoint(laneXs[k], 2.22f, gz, outGateProj[k * 3], outGateProj[k * 3 + 1], outGateProj[k * 3 + 2]);
+        if (hangarActive > 0) {
+            // === INTERACTIVE 360-DEGREE 3D HANGAR SHOWCASE TURNTABLE ===
+            drawHangarShowcase(hangarCraftStyle, hangarYawDeg, hangarThrustHex, worldTime);
+        } else {
+            // 8a. 3D Sloped Launch Ramps
+            for (int i = 0; i < rCount; ++i) {
+                const float* rm = ramps + i * 5;
+                float rx = rm[0], rz = rm[1], hw = rm[2], rh = rm[3], rl = rm[4];
+                if (rz < -2.5f || rz > 84.0f) continue;
+                float glZ = -rz;
+                drawMesh(meshes_.rampMesh, trsBox(rx, 0.0f, glZ, hw * 2.0f, rh, rl), 4, 0xFFFFFFFF);
+                // Glowing launch lip strip at the elevated exit edge
+                bool pulse = (std::sin(worldTime * 8.0f + rz * 0.4f) > 0.0f);
+                int stripCol = pulse ? 0xFF38BDF8 : 0xFFFFB703;
+                drawMesh(meshes_.unitBox, trsBox(rx, rh + 0.02f, glZ - rl * 0.48f, hw * 1.85f, 0.06f, 0.12f), 3, stripCol);
+            }
+
+            // 8b. 3D Vehicles, Barricades, Overheads & Boss Laser Mines
+            for (int i = 0; i < oCount; ++i) {
+                const float* o = obstacles + i * 9;
+                int kind = static_cast<int>(o[0]);
+                float ox = o[1], oz = -o[2], hw = o[3], oh = o[4], bottomClear = o[5], od = o[6];
+                int colorVar = static_cast<int>(o[7]);
+                if (o[2] < -2.0f || o[2] > 84.0f) continue;
+
+                if (kind == 0 || kind == 3) {
+                    int vCol = (colorVar == 0) ? palette[18] : palette[19];
+                    drawMesh(meshes_.octaSphere, trsBox(ox, 0.015f, oz, hw * 2.25f, 0.01f, od * 1.08f), 3, 0x77000000);
+                    drawMesh(meshes_.cityVehicle, trsBox(ox, 0.0f, oz, hw * 2.0f, oh, od), 4, vCol);
+                    float fz = oz + od * 0.51f;
+                    drawMesh(meshes_.unitBox, trsBox(ox - hw * 0.62f, oh * 0.34f, fz, 0.095f, 0.085f, 0.04f), 3, 0xFFFFF6C8);
+                    drawMesh(meshes_.unitBox, trsBox(ox + hw * 0.62f, oh * 0.34f, fz, 0.095f, 0.085f, 0.04f), 3, 0xFFFFF6C8);
+                } else if (kind == 1) {
+                    drawMesh(meshes_.unitBox, trsBox(ox - hw + 0.08f, 0.0f, oz, 0.08f, oh, 0.12f), 0, palette[21]);
+                    drawMesh(meshes_.unitBox, trsBox(ox + hw - 0.08f, 0.0f, oz, 0.08f, oh, 0.12f), 0, palette[21]);
+                    drawMesh(meshes_.unitBox, trsBox(ox, 0.14f, oz, hw * 2.0f, oh - 0.14f, od * 0.72f), 0, palette[20]);
+                    drawMesh(meshes_.octaSphere, trsBox(ox - hw + 0.08f, oh + 0.04f, oz, 0.09f, 0.08f, 0.09f), 3, 0xFFFF4D5A);
+                    drawMesh(meshes_.octaSphere, trsBox(ox + hw - 0.08f, oh + 0.04f, oz, 0.09f, 0.08f, 0.09f), 3, 0xFFFF4D5A);
+                } else if (kind == 4) {
+                    // Boss-dropped Glowing Plasma Laser Mine
+                    float pulse = 0.85f + 0.22f * std::sin(worldTime * 15.0f + ox * 4.0f);
+                    drawMesh(meshes_.cylinder, trsBox(ox, 0.0f, oz, hw * 1.9f, 0.14f, hw * 1.9f), 4, 0xFF1A2233);
+                    int coreCol = (std::sin(worldTime * 18.0f) > 0.0f) ? 0xFFFF2A3C : 0xFFFF9F1C;
+                    drawMesh(meshes_.octaSphere, trsBox(ox, 0.26f, oz, 0.28f * pulse, 0.28f * pulse, 0.28f * pulse), 3, coreCol);
+                    Mat4 ringM = mul(Mat4::translate(ox, 0.04f, oz),
+                                 mul(Mat4::rotateX(90.0f), Mat4::scale(hw * 1.25f * pulse, hw * 1.25f * pulse, 0.22f)));
+                    drawMesh(meshes_.ringTorus, ringM, 3, 0xCCFF2A3C);
+                } else {
+                    drawMesh(meshes_.unitBox, trsBox(ox - hw + 0.05f, 0.0f, oz, 0.10f, oh, 0.14f), 0, palette[21]);
+                    drawMesh(meshes_.unitBox, trsBox(ox + hw - 0.05f, 0.0f, oz, 0.10f, oh, 0.14f), 0, palette[21]);
+                    drawMesh(meshes_.unitBox, trsBox(ox, bottomClear, oz, hw * 2.0f, oh - bottomClear, od * 0.75f), 0, palette[12]);
+                    drawMesh(meshes_.unitBox, trsBox(ox, bottomClear, oz + od * 0.39f, hw * 1.92f, 0.075f, 0.04f), 3, 0xFFFFD43B);
                 }
             }
-        }
 
-        // 13. 3D City Border Archway
-        if (borderGateZ > -1.0f && borderGateZ < 84.0f) {
-            float gz = -borderGateZ;
-            drawMesh(meshes_.unitBox, trsBox(-1.12f - borderSpread, 0.0f, gz, 0.38f, 3.15f, 0.48f), 0, palette[21]);
-            drawMesh(meshes_.unitBox, trsBox(1.12f + borderSpread, 0.0f, gz, 0.38f, 3.15f, 0.48f), 0, palette[21]);
-            if (borderOpened == 0) {
-                drawMesh(meshes_.unitBox, trsBox(0.0f, 2.25f, gz, 2.60f, 0.74f, 0.40f), 0, palette[22]);
-                drawMesh(meshes_.unitBox, trsBox(0.0f, 0.86f, gz, 1.90f, 0.14f, 0.12f), 3, 0xFFFFB703);
+            // 8c. Floating 3D Golden Aerial Sky-Rings
+            for (int i = 0; i < ringCount; ++i) {
+                const float* rg = rings + i * 5;
+                float rx = rg[0], ry = rg[1], rz = rg[2], rad = rg[3], phase = rg[4];
+                if (rz < 0.2f || rz > 84.0f) continue;
+                float bob = std::sin(worldTime * 3.8f + phase) * 0.08f;
+                float glZ = -rz;
+                Mat4 outerM = mul(Mat4::translate(rx, ry + bob, glZ),
+                              mul(Mat4::rotateZ(worldTime * 70.0f + phase * 57.0f),
+                                  Mat4::scale(rad, rad, rad * 0.80f)));
+                drawMesh(meshes_.ringTorus, outerM, 5, 0xFFFFD43B);
+                Mat4 innerM = mul(Mat4::translate(rx, ry + bob, glZ),
+                              mul(Mat4::rotateZ(-worldTime * 110.0f + phase * 57.0f),
+                                  Mat4::scale(rad * 0.86f, rad * 0.86f, rad * 0.55f)));
+                drawMesh(meshes_.ringTorus, innerM, 3, 0xFFFFF3B0);
             }
-        }
 
-        // 14. Sculpted 3D Aerospace Hover-Craft with Real Carbon-Titanium Hull PBR Texture!
-        drawHoverCraft(playerX, playerY, -playerZ, bankAngle, pitchAngle, hoverPhase,
-                       isSliding > 0, shieldCount > 0, hasTurbo > 0, invulnTimer, craftStyle, thrusterHex, worldTime);
+            // 9. Spinning 3D Metallic Gold Coins
+            float coinSpin = worldTime * 195.0f;
+            for (int i = 0; i < cCount; ++i) {
+                const float* c = coins + i * 5;
+                float cx = c[0], cy = c[1], cz = c[2], phase = c[3], val = c[4];
+                if (cz < 0.2f || cz > 76.0f) continue;
+                float bob = std::sin(worldTime * 4.5f + phase) * 0.06f;
+                float s = (val > 1.5f) ? 0.35f : 0.27f;
+                Mat4 m = mul(Mat4::translate(cx, cy + bob, -cz),
+                         mul(Mat4::rotateY(coinSpin + phase * 57.0f), Mat4::scale(s, s, s)));
+                drawMesh(meshes_.coinDisc, m, 5, 0xFFFFD43B);
+            }
+
+            // 10. 3D Glowing Power-Up Orbs
+            const uint32_t puCols[5] = {0xFFE63946u, 0xFF2EC4B6u, 0xFF3A86FFu, 0xFF38BDF8u, 0xFFFF9F1Cu};
+            for (int i = 0; i < puCount; ++i) {
+                const float* pu = powerUps + i * 5;
+                int type = std::clamp(static_cast<int>(pu[0]), 0, 4);
+                float px = pu[1], py = pu[2], pz = pu[3], phase = pu[4];
+                if (pz < 0.2f || pz > 76.0f) continue;
+                float bob = std::sin(worldTime * 4.2f + phase) * 0.09f;
+                Mat4 m = mul(Mat4::translate(px, py + bob, -pz),
+                         mul(Mat4::rotateY(worldTime * 130.0f), Mat4::scale(0.44f, 0.44f, 0.44f)));
+                drawMesh(meshes_.octaSphere, m, 3, static_cast<int>(puCols[type]));
+            }
+
+            // 11. 3D Golden Cargo Drone
+            if (droneActive > 0) {
+                float dz = -droneZ;
+                drawMesh(meshes_.unitBox, trsBox(droneX, droneY, dz, 0.58f, 0.22f, 0.44f), 4, 0xFFFFC300);
+                drawMesh(meshes_.octaSphere, trsBox(droneX, droneY - 0.08f, dz, 0.28f, 0.14f, 0.28f), 3, 0xFFFFF3B0);
+                for (float rx : {-0.44f, 0.44f}) {
+                    Mat4 rm = mul(Mat4::translate(droneX + rx, droneY + 0.19f, dz),
+                              mul(Mat4::rotateY(worldTime * 780.0f), Mat4::scale(0.36f, 0.03f, 0.08f)));
+                    drawMesh(meshes_.unitBox, rm, 3, 0xFF38BDF8);
+                }
+            }
+
+            // 11b. BOSS EVENT: 3D Police / Interceptor Patrol Drone with Red-Blue Strobes & Laser Lock-On!
+            if (bossActive > 0) {
+                drawBossPatrolDrone(bossX, bossY, -bossZ, bossLockTimer, bossTargetLaneX, worldTime);
+            }
+
+            // 12. 3D Overhead Highway Split Gate + Screen Projection
+            if (transitGateZ > 0.4f && transitGateZ < 82.0f) {
+                float gz = -transitGateZ;
+                for (float px : {-1.06f, -0.34f, 0.34f, 1.06f}) {
+                    drawMesh(meshes_.unitBox, trsBox(px, 0.0f, gz, 0.10f, 1.90f, 0.18f), 0, palette[21]);
+                }
+                drawMesh(meshes_.unitBox, trsBox(0.0f, 1.90f, gz, 2.26f, 0.65f, 0.24f), 0, palette[21]);
+                drawMesh(meshes_.unitBox, trsBox(0.0f, 2.55f, gz, 2.28f, 0.09f, 0.26f), 3, 0xFFFFC300);
+
+                if (transitGateZ > playerZ + 1.2f && transitGateZ < 58.0f) {
+                    const float laneXs[3] = {-0.64f, 0.0f, 0.64f};
+                    for (int k = 0; k < 3; ++k) {
+                        projectPoint(laneXs[k], 2.22f, gz, outGateProj[k * 3], outGateProj[k * 3 + 1], outGateProj[k * 3 + 2]);
+                    }
+                }
+            }
+
+            // 13. 3D City Border Archway
+            if (borderGateZ > -1.0f && borderGateZ < 84.0f) {
+                float gz = -borderGateZ;
+                drawMesh(meshes_.unitBox, trsBox(-1.12f - borderSpread, 0.0f, gz, 0.38f, 3.15f, 0.48f), 0, palette[21]);
+                drawMesh(meshes_.unitBox, trsBox(1.12f + borderSpread, 0.0f, gz, 0.38f, 3.15f, 0.48f), 0, palette[21]);
+                if (borderOpened == 0) {
+                    drawMesh(meshes_.unitBox, trsBox(0.0f, 2.25f, gz, 2.60f, 0.74f, 0.40f), 0, palette[22]);
+                    drawMesh(meshes_.unitBox, trsBox(0.0f, 0.86f, gz, 1.90f, 0.14f, 0.12f), 3, 0xFFFFB703);
+                }
+            }
+
+            // 14. Sculpted 3D Aerospace Hover-Craft with Real Carbon-Titanium Hull PBR Texture!
+            drawHoverCraft(playerX, playerY, -playerZ, bankAngle, pitchAngle, hoverPhase,
+                           isSliding > 0, shieldCount > 0, hasTurbo > 0, invulnTimer, craftStyle, thrusterHex, worldTime);
+        }
 
         // 15. Native C++ 600-Particle Physics + Rain
-        drawNativeParticlesAndRain(rainIntensity, worldTime, quality);
+        drawNativeParticlesAndRain(hangarActive > 0 ? 0.0f : rainIntensity, worldTime, quality);
 
         // 16. Multi-Pass HDR Bloom + ACES Filmic Composite + Speed Chromatic Warp
         if (useBloomPipeline) {
-            float speedWarp = (hasTurbo > 0) ? 0.95f : (speedNorm * 0.35f);
-            float bloomStr = (quality == 2) ? (0.56f + blackout * 0.36f) : 0.34f;
-            runPostProcessingPass(bloomStr, speedWarp, flashColor, flashAlpha, quality == 2);
+            float speedWarp = (hangarActive > 0) ? 0.0f : ((hasTurbo > 0) ? 0.95f : (speedNorm * 0.35f));
+            float bloomStr = (hangarActive > 0) ? 0.48f : ((quality == 2) ? (0.56f + blackout * 0.36f) : 0.34f);
+            runPostProcessingPass(bloomStr, speedWarp, flashColor, hangarActive > 0 ? 0.0f : flashAlpha, quality == 2);
         }
     }
 
@@ -630,6 +716,113 @@ private:
             Mat4 dm = mul(Mat4::translate(px, py + 0.28f, pz),
                       mul(Mat4::rotateY(time * 55.0f), Mat4::scale(0.88f, 0.64f, 1.22f)));
             drawMesh(meshes_.octaSphere, dm, 5, domeCol);
+        }
+    }
+
+    /**
+     * Live 360-degree Interactive 3D Hangar Showcase:
+     * Holographic rotating turntable pedestal + close-up PBR sculpted Hover-Craft!
+     */
+    void drawHangarShowcase(int craftStyle, float yawDeg, int thrusterHex, float time) {
+        const float cx = 0.0f;
+        const float cz = -3.20f;
+        const float pedY = 0.16f;
+
+        // Ground shadow beneath pedestal
+        drawMesh(meshes_.octaSphere, trsBox(cx, 0.015f, cz, 1.95f, 0.01f, 1.95f), 3, 0x88000000);
+
+        // Dark brushed metallic pedestal deck
+        drawMesh(meshes_.cylinder, trsBox(cx, 0.02f, cz, 1.56f, 0.14f, 1.56f), 4, 0xFF1A263A);
+        drawMesh(meshes_.cylinder, trsBox(cx, 0.16f, cz, 1.32f, 0.04f, 1.32f), 4, 0xFF283A54);
+
+        // Outer glowing rotating holographic ring matching craft's thruster color
+        Mat4 outerRing = mul(Mat4::translate(cx, pedY + 0.04f, cz),
+                         mul(Mat4::rotateY(time * 36.0f),
+                         mul(Mat4::rotateX(90.0f), Mat4::scale(0.84f, 0.84f, 0.20f))));
+        drawMesh(meshes_.ringTorus, outerRing, 3, thrusterHex);
+
+        // Inner counter-rotating subtle white-gold hologram ring
+        Mat4 innerRing = mul(Mat4::translate(cx, pedY + 0.06f, cz),
+                         mul(Mat4::rotateY(-time * 52.0f),
+                         mul(Mat4::rotateX(90.0f), Mat4::scale(0.56f, 0.56f, 0.14f))));
+        drawMesh(meshes_.ringTorus, innerRing, 3, 0x99FFF3B0);
+
+        // Floating sculpted 3D Hover-Craft rotated cleanly around Y by user's drag yawDeg
+        float bob = std::sin(time * 3.0f) * 0.035f;
+        float craftBaseY = pedY + 0.22f + bob;
+        float sc = 1.18f;
+
+        Mat4 craftM = mul(Mat4::translate(cx, craftBaseY, cz),
+                      mul(Mat4::rotateY(yawDeg),
+                      mul(Mat4::rotateZ(std::sin(time * 1.7f) * 3.5f),
+                          Mat4::scale(sc, sc, sc))));
+        drawMesh(meshes_.hoverCrafts[craftStyle], craftM, 4, 0xFFFFFFFF);
+
+        // Pulsing twin thruster flames rotating cleanly with the craft!
+        float flameLen = 0.42f * (0.86f + 0.14f * std::sin(time * 32.0f));
+        for (float nx : {-0.09f, 0.09f}) {
+            Mat4 fm = mul(Mat4::translate(cx, craftBaseY, cz),
+                      mul(Mat4::rotateY(yawDeg),
+                      mul(Mat4::translate(nx * sc, 0.155f * sc, (0.46f + flameLen * 0.35f) * sc),
+                          Mat4::scale(0.095f, 0.095f, flameLen * sc))));
+            drawMesh(meshes_.octaSphere, fm, 3, thrusterHex);
+        }
+    }
+
+    /**
+     * Boss Event: 3D Police / Interceptor Patrol Drone with alternating red-blue
+     * HDR bloom strobes, twin rotors, and exact 3D red laser lock-on beam!
+     */
+    void drawBossPatrolDrone(float bx, float by, float bz, float lockTimer, float targetX, float time) {
+        float hoverBob = std::sin(time * 6.5f) * 0.07f;
+        float y = by + hoverBob;
+        float bankDeg = std::clamp((targetX - bx) * 26.0f, -20.0f, 20.0f);
+
+        Mat4 droneM = mul(Mat4::translate(bx, y, bz),
+                      mul(Mat4::rotateZ(-bankDeg), Mat4::scale(1.08f, 1.08f, 1.08f)));
+        drawMesh(meshes_.bossDroneMesh, droneM, 4, 0xFFFFFFFF);
+
+        // Alternating flashing Red / Blue Police Strobe Lights (HDR Bloom!)
+        bool phaseA = (std::sin(time * 18.0f) > 0.0f);
+        int leftStrobe  = phaseA ? 0xFFFF1E38 : 0xFF1E90FF;
+        int rightStrobe = phaseA ? 0xFF1E90FF : 0xFFFF1E38;
+        drawMesh(meshes_.octaSphere, trsBox(bx - 0.34f, y + 0.24f, bz + 0.04f, 0.18f, 0.14f, 0.18f), 3, leftStrobe);
+        drawMesh(meshes_.octaSphere, trsBox(bx + 0.34f, y + 0.24f, bz + 0.04f, 0.18f, 0.14f, 0.18f), 3, rightStrobe);
+
+        // Twin high-speed glowing rotors above nacelles
+        for (float rx : {-0.84f, 0.84f}) {
+            Mat4 rm = mul(Mat4::translate(bx + rx, y + 0.20f, bz + 0.05f),
+                      mul(Mat4::rotateY(time * 920.0f), Mat4::scale(0.54f, 0.028f, 0.085f)));
+            drawMesh(meshes_.unitBox, rm, 3, 0xFF7DD3FC);
+        }
+
+        // Laser Lock-On Telegraph Beam + Pulsing Ground Reticle!
+        if (lockTimer > 0.0f) {
+            float tz = bz - 1.50f; // Matches GameEngine mine drop z = bossDrone.z + 1.5f
+            Vec3 p0{bx, y - 0.20f, bz + 0.06f};
+            Vec3 p1{targetX, 0.03f, tz};
+            Vec3 diff{p1.x - p0.x, p1.y - p0.y, p1.z - p0.z};
+            float len = std::sqrt(diff.x * diff.x + diff.y * diff.y + diff.z * diff.z);
+            if (len > 0.05f) {
+                Vec3 up{diff.x / len, diff.y / len, diff.z / len};
+                Vec3 ref = (std::abs(up.z) < 0.9f) ? Vec3{0.0f, 0.0f, 1.0f} : Vec3{1.0f, 0.0f, 0.0f};
+                Vec3 side = normalize(cross(ref, up));
+                Vec3 fwd = cross(up, side);
+                float thick = 0.055f + 0.035f * std::abs(std::sin(time * 28.0f));
+                Mat4 beamM = Mat4::identity();
+                beamM.m[0] = side.x * thick; beamM.m[1] = side.y * thick; beamM.m[2] = side.z * thick; beamM.m[3] = 0.0f;
+                beamM.m[4] = up.x * len;     beamM.m[5] = up.y * len;     beamM.m[6] = up.z * len;     beamM.m[7] = 0.0f;
+                beamM.m[8] = fwd.x * thick;  beamM.m[9] = fwd.y * thick;  beamM.m[10] = fwd.z * thick; beamM.m[11] = 0.0f;
+                beamM.m[12] = p0.x;          beamM.m[13] = p0.y;          beamM.m[14] = p0.z;          beamM.m[15] = 1.0f;
+                drawMesh(meshes_.cylinder, beamM, 3, 0xFFFF2A3C);
+            }
+
+            // Pulsing red target lock ring on the asphalt lane
+            float pulse = 0.34f + 0.12f * std::sin(time * 26.0f);
+            Mat4 targetM = mul(Mat4::translate(targetX, 0.04f, tz),
+                           mul(Mat4::rotateX(90.0f), Mat4::scale(pulse, pulse, 0.18f)));
+            drawMesh(meshes_.ringTorus, targetM, 3, 0xFFFF2A3C);
+            drawMesh(meshes_.octaSphere, trsBox(targetX, 0.06f, tz, 0.16f, 0.06f, 0.16f), 3, 0xFFFFD166);
         }
     }
 

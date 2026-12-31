@@ -55,7 +55,8 @@ class City3DGLSurfaceView(
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (engine.phase != GamePhase.PLAYING) {
+        val inHangarShowcase = (engine.phase == GamePhase.TITLE && engine.hangarShowcaseActive)
+        if (engine.phase != GamePhase.PLAYING && !inHangarShowcase) {
             activePointerId = MotionEvent.INVALID_POINTER_ID
             return false
         }
@@ -80,6 +81,13 @@ class City3DGLSurfaceView(
                 val dy = y - lastTouchY
                 lastTouchX = x
                 lastTouchY = y
+
+                if (inHangarShowcase) {
+                    if (abs(dx) > 0.25f) {
+                        queueEvent { engine.spinHangarByDegrees(dx * 0.48f) }
+                    }
+                    return true
+                }
 
                 // Continuous free-drag horizontal steering scaled to screen width
                 if (abs(dx) > 0.25f) {

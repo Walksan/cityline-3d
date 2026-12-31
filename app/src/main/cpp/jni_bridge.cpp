@@ -64,6 +64,8 @@ Java_com_cityline_game_gl_NativeEngineBridge_nativeRenderFrame(
     jfloatArray jObstacles, jint oCount,
     jfloatArray jCoins, jint cCount,
     jfloatArray jPowerUps, jint puCount,
+    jfloatArray jRamps, jint rCount,
+    jfloatArray jRings, jint ringCount,
     jfloatArray jOutGateProj
 ) {
     auto* renderer = reinterpret_cast<NativeCityRenderer*>(handle);
@@ -76,6 +78,8 @@ Java_com_cityline_game_gl_NativeEngineBridge_nativeRenderFrame(
     jfloat* obstacles = env->GetFloatArrayElements(jObstacles, nullptr);
     jfloat* coins = env->GetFloatArrayElements(jCoins, nullptr);
     jfloat* powerUps = env->GetFloatArrayElements(jPowerUps, nullptr);
+    jfloat* ramps = env->GetFloatArrayElements(jRamps, nullptr);
+    jfloat* rings = env->GetFloatArrayElements(jRings, nullptr);
     jfloat* outGateProj = env->GetFloatArrayElements(jOutGateProj, nullptr);
 
     renderer->renderFrame(
@@ -85,6 +89,8 @@ Java_com_cityline_game_gl_NativeEngineBridge_nativeRenderFrame(
         obstacles, oCount,
         coins, cCount,
         powerUps, puCount,
+        ramps, rCount,
+        rings, ringCount,
         outGateProj
     );
 
@@ -95,6 +101,8 @@ Java_com_cityline_game_gl_NativeEngineBridge_nativeRenderFrame(
     env->ReleaseFloatArrayElements(jObstacles, obstacles, JNI_ABORT);
     env->ReleaseFloatArrayElements(jCoins, coins, JNI_ABORT);
     env->ReleaseFloatArrayElements(jPowerUps, powerUps, JNI_ABORT);
+    env->ReleaseFloatArrayElements(jRamps, ramps, JNI_ABORT);
+    env->ReleaseFloatArrayElements(jRings, rings, JNI_ABORT);
     env->ReleaseFloatArrayElements(jOutGateProj, outGateProj, 0);
 
     return renderer->activeParticleCount();

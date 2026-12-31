@@ -14,19 +14,21 @@ enum class GamePhase {
 }
 
 enum class ObstacleKind {
-    CITY_VAN,       // 3D delivery van / taxi / city bus
+    CITY_VAN,       // 3D delivery van / taxi / bus
     LOW_BARRICADE,  // Striped roadwork barricade -> Hover-Jump over
-    OVERHEAD_SIGN,  // High transit gantry -> Swipe down to Aero-Skim under!
-    MOVING_TRAM     // Weaving city shuttle / tram
+    OVERHEAD_SIGN,  // High transit gantry -> Swipe down to Aero-Skim under
+    MOVING_TRAM,    // Weaving city shuttle / tram
+    LASER_MINE      // Glowing plasma hazard dropped by Boss Patrol Drone!
 }
 
 enum class RandomEventType {
-    RAIN_STORM,        // 3D rain streaks, glossy wet asphalt, subtle crosswind, +50% score
+    RAIN_STORM,        // 3D rain streaks, glossy wet asphalt, crosswind, +50% score
     RUSH_CONVOY,       // Rapid shuttle wave with dense golden coin lanes
-    TREASURE_DRONE,    // Flying golden cargo drone dropping bonus coins ahead!
+    TREASURE_DRONE,    // Flying golden cargo drone dropping bonus coins ahead
     TAILWIND_SURGE,    // Golden wind tunnel: boosted speed & low-gravity soaring jumps
     ROADWORK_GAUNTLET, // Fast jump/skim construction rhythm + bonus Shield on clear
-    CITY_BLACKOUT      // Dramatic night blackout, bright headlights & lit skyscrapers, 2× coins!
+    CITY_BLACKOUT,     // Dramatic night blackout, bright headlights & glowing windows, 2× coins
+    DRONE_PURSUIT      // BOSS EVENT: Red-Blue 3D Patrol Drone locking & dropping plasma mines!
 }
 
 data class ActiveRandomEvent(
@@ -44,6 +46,46 @@ data class TreasureDrone(
     var y: Float = 1.65f,
     var z: Float = 15f,
     var dropTimer: Float = 0f
+)
+
+/**
+ * Boss Event 3D Patrol / Interceptor Drone with flashing red-blue strobes
+ * and ground laser target lock telegraphing incoming plasma mines!
+ */
+data class BossDroneState(
+    var active: Boolean = false,
+    var x: Float = 0f,
+    var y: Float = 2.05f,
+    var z: Float = 12.0f,
+    var attackCooldown: Float = 1.6f,
+    var lockTimer: Float = 0f,      // > 0 means locked onto targetLaneX with glowing red laser beam!
+    var targetLaneX: Float = 0f
+)
+
+/**
+ * 3D Sloped Launch Ramp on the city avenue -> launches craft cleanly into aerial sky-rings!
+ */
+data class JumpRamp(
+    val id: Long,
+    var x: Float,
+    var z: Float,
+    val halfWidth: Float = 0.34f,
+    val length: Float = 2.6f,
+    val height: Float = 0.65f,
+    var triggered: Boolean = false
+)
+
+/**
+ * Floating 3D Golden Aerial Ring suspended above ramps for soaring combo chains!
+ */
+data class SkyRing(
+    val id: Long,
+    var x: Float,
+    var y: Float,
+    var z: Float,
+    val radius: Float = 0.56f,
+    var collected: Boolean = false,
+    val phase: Float = 0f
 )
 
 data class Obstacle(
@@ -152,7 +194,10 @@ enum class CalloutKind {
     CITY_ARRIVED,
     POWERUP_PICKED,
     EVENT_STARTED,
-    EVENT_CLEARED
+    EVENT_CLEARED,
+    RAMP_LAUNCH,
+    SKY_RING_COMBO,
+    BOSS_ESCAPED
 }
 
 data class WorldCallout(
@@ -170,14 +215,10 @@ data class ActivePowerUpStatus(
     val fraction: Float get() = (remainingSec / maxSec.coerceAtLeast(0.1f)).coerceIn(0f, 1f)
 }
 
-/**
- * Screen-space projection of an approaching 3D highway gate signboard,
- * enabling crisp HD typography & vector pictograms over the 3D OpenGL gantry!
- */
 data class ProjectedGateSign(
-    val normX: Float, // 0..1 viewport X
-    val normY: Float, // 0..1 viewport Y
-    val scale: Float, // relative size
+    val normX: Float,
+    val normY: Float,
+    val scale: Float,
     val label: String,
     val symbol: TransitSymbol?
 )
@@ -189,7 +230,7 @@ data class PlayerState(
     var y: Float = 0f,
     var vy: Float = 0f,
     var isGrounded: Boolean = true,
-    var slideTimer: Float = 0f, // Aero-Skim low crouch mode
+    var slideTimer: Float = 0f,
     var bankAngle: Float = 0f,
     var pitchAngle: Float = 0f,
     var shieldCount: Int = 0,
@@ -202,7 +243,8 @@ data class PlayerState(
     var score2xTimer: Float = 0f,
     var score2xMax: Float = 8f,
     var turboTimer: Float = 0f,
-    var turboMax: Float = 5f
+    var turboMax: Float = 5f,
+    var airRingCombo: Int = 0
 ) {
     val isSliding: Boolean get() = slideTimer > 0f && isGrounded
     val hasBoots: Boolean get() = bootsTimer > 0f
@@ -249,6 +291,8 @@ enum class GameEvent {
     COIN_COLLECTED,
     POWERUP_COLLECTED,
     JUMP,
+    RAMP_LAUNCH,
+    SKY_RING_PASSED,
     SLIDE,
     LAND,
     CLOSE_CALL,
@@ -261,6 +305,9 @@ enum class GameEvent {
     CITY_TRANSITION,
     RANDOM_EVENT_START,
     RANDOM_EVENT_CLEAR,
+    BOSS_LOCK_FIRE,
+    BOSS_ESCAPED,
+    ACHIEVEMENT_CLAIMED,
     REVIVE_USED,
     CRASH_OFFER_REVIVE,
     GAME_OVER

@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,18 +17,22 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,6 +43,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -47,6 +53,7 @@ import androidx.compose.ui.unit.sp
 import com.cityline.game.i18n.AppLanguage
 import com.cityline.game.i18n.GameStrings
 import com.cityline.game.i18n.LocalizedText
+import com.cityline.game.model.AchievementId
 import com.cityline.game.model.ActivePowerUpStatus
 import com.cityline.game.model.ActiveRandomEvent
 import com.cityline.game.model.CalloutKind
@@ -79,7 +86,7 @@ private val EmeraldOkDark = Color(0xFF14724A)
 private val SkyShield = Color(0xFF0096C7)
 private val TransitBadgeBg = Color(0xE8162333)
 
-private enum class HomeSheet { NONE, HANGAR, MISSIONS, SETTINGS }
+private enum class HomeSheet { NONE, HANGAR, MISSIONS, TROPHIES, SETTINGS }
 
 @Composable
 fun CitylineUiLayer(
@@ -98,12 +105,22 @@ fun CitylineUiLayer(
     onPurchaseUpgrade: (UpgradeId) -> Unit,
     onSelectOrBuyCraft: (HoverCraftModel) -> Unit,
     onClaimDailyGift: () -> Unit,
+    onHangarVisibilityChanged: (Boolean, HoverCraftModel) -> Unit,
+    onPreviewCraft: (HoverCraftModel) -> Unit,
+    onSpinHangar: (Float) -> Unit,
+    onClaimAchievement: (AchievementId) -> Unit,
     onSettingsChanged: (GameSettings) -> Unit,
     onLanguageSelected: (AppLanguage) -> Unit
 ) {
     val copy = GameStrings.of(language)
     var openSheet by remember { mutableStateOf(HomeSheet.NONE) }
     var chosenStartCity by remember { mutableStateOf<CityId?>(null) }
+
+    // Keep native C++20 3D Hangar Turntable Camera synced cleanly with Hangar modal state
+    val hangarLive = hud.phase == GamePhase.TITLE && openSheet == HomeSheet.HANGAR
+    LaunchedEffect(hangarLive) {
+        onHangarVisibilityChanged(hangarLive, profile.selectedCraft)
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         // Active 3D gameplay HUD + projected HD 3D gantry signs
@@ -116,9 +133,9 @@ fun CitylineUiLayer(
             )
         }
 
-        // Title screen over live 3D hover-craft gliding down the city avenue
+        // Title screen over live 3D hover-craft gliding down the city avenue (hidden while 3D Hangar Showroom is open)
         AnimatedVisibility(
-            visible = hud.phase == GamePhase.TITLE,
+            visible = hud.phase == GamePhase.TITLE && openSheet != HomeSheet.HANGAR,
             enter = fadeIn(),
             exit = fadeOut()
         ) {
@@ -137,6 +154,7 @@ fun CitylineUiLayer(
                 },
                 onOpenHangar = { openSheet = HomeSheet.HANGAR },
                 onOpenMissions = { openSheet = HomeSheet.MISSIONS },
+                onOpenTrophies = { openSheet = HomeSheet.TROPHIES },
                 onOpenSettings = { openSheet = HomeSheet.SETTINGS },
                 onClaimDailyGift = onClaimDailyGift,
                 onLanguageSelected = onLanguageSelected
@@ -199,7 +217,7 @@ fun CitylineUiLayer(
             )
         }
 
-        // Home Modals: Hangar / Missions / Settings
+        // Home Modals: 3D Hangar / Missions / Trophies / Settings
         if (hud.phase == GamePhase.TITLE) {
             when (openSheet) {
                 HomeSheet.HANGAR -> HangarModal(
@@ -207,12 +225,20 @@ fun CitylineUiLayer(
                     copy = copy,
                     onPurchaseUpgrade = onPurchaseUpgrade,
                     onSelectOrBuyCraft = onSelectOrBuyCraft,
+                    onPreviewCraft = onPreviewCraft,
+                    onSpinHangar = onSpinHangar,
                     onClose = { openSheet = HomeSheet.NONE }
                 )
                 HomeSheet.MISSIONS -> MissionsModal(
                     profile = profile,
                     language = language,
                     copy = copy,
+                    onClose = { openSheet = HomeSheet.NONE }
+                )
+                HomeSheet.TROPHIES -> TrophiesModal(
+                    profile = profile,
+                    copy = copy,
+                    onClaimAchievement = onClaimAchievement,
                     onClose = { openSheet = HomeSheet.NONE }
                 )
                 HomeSheet.SETTINGS -> SettingsModal(
@@ -240,10 +266,13 @@ private fun TitleScreenOverlay(
     onStartRun: () -> Unit,
     onOpenHangar: () -> Unit,
     onOpenMissions: () -> Unit,
+    onOpenTrophies: () -> Unit,
     onOpenSettings: () -> Unit,
     onClaimDailyGift: () -> Unit,
     onLanguageSelected: (AppLanguage) -> Unit
 ) {
+    val claimableCount = profile.claimableAchievementCount()
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -397,12 +426,13 @@ private fun TitleScreenOverlay(
                 }
             }
 
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TactileButton(
                     label = copy.shop,
                     bgColor = PaperCream,
                     lipColor = Color(0xFFC9BEA8),
                     textColor = InkNavy,
+                    fontSize = 12,
                     onClick = onOpenHangar,
                     modifier = Modifier.weight(1f).height(48.dp)
                 )
@@ -411,9 +441,34 @@ private fun TitleScreenOverlay(
                     bgColor = PaperCream,
                     lipColor = Color(0xFFC9BEA8),
                     textColor = InkNavy,
+                    fontSize = 11,
                     onClick = onOpenMissions,
-                    modifier = Modifier.weight(1f).height(48.dp)
+                    modifier = Modifier.weight(1.15f).height(48.dp)
                 )
+                Box(modifier = Modifier.weight(1f)) {
+                    TactileButton(
+                        label = copy.trophies,
+                        bgColor = PaperCream,
+                        lipColor = Color(0xFFC9BEA8),
+                        textColor = InkNavy,
+                        fontSize = 12,
+                        onClick = onOpenTrophies,
+                        modifier = Modifier.fillMaxWidth().height(48.dp)
+                    )
+                    if (claimableCount > 0) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .offset(x = 4.dp, y = (-5).dp)
+                                .clip(CircleShape)
+                                .background(CoralAction)
+                                .border(1.5.dp, PaperCream, CircleShape)
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Text("+$claimableCount", color = Color.White, fontWeight = FontWeight.Black, fontSize = 9.sp)
+                        }
+                    }
+                }
             }
 
             TactileButton(
@@ -626,15 +681,26 @@ private fun InGameHud(
                     }
                 }
                 if (text.isNotEmpty()) {
+                    val calloutBg = when (cKind) {
+                        CalloutKind.RAMP_LAUNCH -> SkyShield
+                        CalloutKind.BOSS_ESCAPED -> EmeraldOk
+                        CalloutKind.EVENT_STARTED -> if (hud.calloutValue == RandomEventType.DRONE_PURSUIT.name) CoralAction else SignalAmber
+                        else -> SignalAmber
+                    }
+                    val calloutFg = when (cKind) {
+                        CalloutKind.RAMP_LAUNCH, CalloutKind.BOSS_ESCAPED -> Color.White
+                        CalloutKind.EVENT_STARTED -> if (hud.calloutValue == RandomEventType.DRONE_PURSUIT.name) Color.White else InkNavy
+                        else -> InkNavy
+                    }
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopCenter)
                             .padding(top = if (transitGate != null || activeEvent != null) 196.dp else 102.dp)
                             .clip(RoundedCornerShape(10.dp))
-                            .background(SignalAmber)
+                            .background(calloutBg)
                             .padding(horizontal = 14.dp, vertical = 6.dp)
                     ) {
-                        Text(text, color = InkNavy, fontWeight = FontWeight.Black, fontSize = 12.sp, letterSpacing = 0.8.sp)
+                        Text(text, color = calloutFg, fontWeight = FontWeight.Black, fontSize = 12.sp, letterSpacing = 0.8.sp)
                     }
                 }
             }
@@ -695,10 +761,16 @@ private fun RandomEventBanner(
     copy: LocalizedText,
     modifier: Modifier = Modifier
 ) {
+    val isBoss = event.type == RandomEventType.DRONE_PURSUIT
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
-            .background(CoralAction)
+            .background(if (isBoss) InkNavy else CoralAction)
+            .border(
+                width = if (isBoss) 2.dp else 0.dp,
+                color = if (isBoss) Color(0xFFFF2A3C) else Color.Transparent,
+                shape = RoundedCornerShape(12.dp)
+            )
             .padding(horizontal = 14.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
@@ -713,12 +785,12 @@ private fun RandomEventBanner(
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(6.dp))
-                    .background(InkNavy)
+                    .background(if (isBoss) Color(0xFFFF2A3C) else InkNavy)
                     .padding(horizontal = 6.dp, vertical = 2.dp)
             ) {
                 Text(
                     text = copy.eventBadges[event.type].orEmpty(),
-                    color = SignalAmber,
+                    color = if (isBoss) Color.White else SignalAmber,
                     fontWeight = FontWeight.Black,
                     fontSize = 9.sp
                 )
@@ -726,7 +798,7 @@ private fun RandomEventBanner(
         }
         Spacer(Modifier.height(4.dp))
         Box(Modifier.width(150.dp).height(4.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.3f))) {
-            Box(Modifier.fillMaxWidth(event.fraction).height(4.dp).clip(CircleShape).background(SignalAmber))
+            Box(Modifier.fillMaxWidth(event.fraction).height(4.dp).clip(CircleShape).background(if (isBoss) Color(0xFFFF2A3C) else SignalAmber))
         }
     }
 }
@@ -912,9 +984,284 @@ private fun HangarModal(
     copy: LocalizedText,
     onPurchaseUpgrade: (UpgradeId) -> Unit,
     onSelectOrBuyCraft: (HoverCraftModel) -> Unit,
+    onPreviewCraft: (HoverCraftModel) -> Unit,
+    onSpinHangar: (Float) -> Unit,
     onClose: () -> Unit
 ) {
-    var tab by remember { mutableStateOf(1) } // Open directly on 3D Hover-Crafts tab!
+    var tab by remember { mutableStateOf(1) } // 1 = 3D Hover-Crafts, 0 = Systems/Upgrades
+    var previewCraft by remember { mutableStateOf(profile.selectedCraft) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding()
+    ) {
+        // Sleek floating top bar (leaves the live 3D C++20 turntable completely visible!)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(InkNavy)
+                    .border(2.dp, SignalAmber, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(copy.shop, color = Color.White, fontWeight = FontWeight.Black, fontSize = 14.sp, letterSpacing = 1.3.sp)
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(SignalAmber)
+                        .padding(horizontal = 5.dp, vertical = 1.dp)
+                ) {
+                    Text("3D", color = InkNavy, fontWeight = FontWeight.Black, fontSize = 10.sp)
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                CoinPill(amount = profile.walletCoins)
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(PaperCream)
+                        .border(1.5.dp, InkNavy.copy(alpha = 0.25f), RoundedCornerShape(10.dp))
+                        .clickable(onClick = onClose)
+                        .padding(horizontal = 12.dp, vertical = 7.dp)
+                ) {
+                    Text(copy.close, color = InkNavy, fontWeight = FontWeight.Black, fontSize = 11.sp)
+                }
+            }
+        }
+
+        // Open transparent 3D turntable drag-zone! Dragging left/right rotates the real 3D PBR Hover-Craft 360 degrees!
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .pointerInput(Unit) {
+                    detectHorizontalDragGestures { change, dragAmount ->
+                        change.consume()
+                        onSpinHangar(dragAmount * 0.52f)
+                    }
+                }
+        ) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 12.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(TransitBadgeBg)
+                    .padding(horizontal = 12.dp, vertical = 5.dp)
+            ) {
+                Text(
+                    text = "◄  ${copy.dragToSpin3d}  ►",
+                    color = SignalAmber,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 10.sp,
+                    letterSpacing = 0.9.sp
+                )
+            }
+        }
+
+        // Compact Warm-Cream Bottom Deck
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .shadow(18.dp, RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+                .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+                .background(PaperCream)
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TactileButton(
+                    label = copy.craftsTab,
+                    bgColor = if (tab == 1) SignalAmber else PaperSurface,
+                    lipColor = if (tab == 1) SignalAmberDark else Color(0xFFC5BAA8),
+                    textColor = InkNavy,
+                    fontSize = 12,
+                    onClick = { tab = 1 },
+                    modifier = Modifier.weight(1f).height(40.dp)
+                )
+                TactileButton(
+                    label = copy.upgradesTab,
+                    bgColor = if (tab == 0) SignalAmber else PaperSurface,
+                    lipColor = if (tab == 0) SignalAmberDark else Color(0xFFC5BAA8),
+                    textColor = InkNavy,
+                    fontSize = 12,
+                    onClick = { tab = 0 },
+                    modifier = Modifier.weight(1f).height(40.dp)
+                )
+            }
+
+            if (tab == 1) {
+                // 4-Craft horizontal live switcher chips
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    HoverCraftModel.entries.forEach { craft ->
+                        val isPreview = previewCraft == craft
+                        val isEquipped = profile.selectedCraft == craft
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(if (isPreview) InkNavy else PaperSurface)
+                                .border(
+                                    width = 2.dp,
+                                    color = when {
+                                        isPreview -> SignalAmber
+                                        isEquipped -> EmeraldOk
+                                        else -> Color.Transparent
+                                    },
+                                    shape = RoundedCornerShape(14.dp)
+                                )
+                                .clickable {
+                                    previewCraft = craft
+                                    onPreviewCraft(craft)
+                                }
+                                .padding(vertical = 7.dp, horizontal = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            HoverCraftPreview(craft, Modifier.size(44.dp))
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = craft.id.uppercase(),
+                                color = if (isPreview) SignalAmber else InkNavy,
+                                fontWeight = FontWeight.Black,
+                                fontSize = 9.sp,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+
+                // Selected 3D Preview Spec Card + Action Button
+                val owned = previewCraft in profile.unlockedCrafts
+                val active = profile.selectedCraft == previewCraft
+                val canBuy = !owned && profile.walletCoins >= previewCraft.cost
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(PaperSurface)
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = copy.craftNames[previewCraft].orEmpty(),
+                            color = InkNavy,
+                            fontWeight = FontWeight.Black,
+                            fontSize = 15.sp
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = copy.craftDescs[previewCraft].orEmpty(),
+                            color = InkMuted,
+                            fontSize = 11.sp,
+                            lineHeight = 14.sp
+                        )
+                    }
+                    TactileButton(
+                        label = when {
+                            active -> copy.equipped
+                            owned -> copy.equip
+                            else -> "${previewCraft.cost}"
+                        },
+                        bgColor = when {
+                            active -> SignalAmber
+                            owned -> InkNavy
+                            canBuy -> EmeraldOk
+                            else -> Color(0xFFC5BAA8)
+                        },
+                        lipColor = when {
+                            active -> SignalAmberDark
+                            owned -> Color(0xFF0E1722)
+                            canBuy -> EmeraldOkDark
+                            else -> Color(0xFFA69B89)
+                        },
+                        textColor = if (active) InkNavy else Color.White,
+                        fontSize = 12,
+                        enabled = owned || canBuy,
+                        onClick = { onSelectOrBuyCraft(previewCraft) },
+                        modifier = Modifier.width(102.dp).height(44.dp)
+                    )
+                }
+            } else {
+                // Compact scrollable Systems Upgrades list
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 240.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    UpgradeId.entries.forEach { upg ->
+                        val level = profile.upgrades[upg] ?: 1
+                        val maxed = level >= upg.maxLevel
+                        val cost = upg.costForNextLevel(level)
+                        val canBuy = !maxed && profile.walletCoins >= cost
+                        val iconType = when (upg) {
+                            UpgradeId.MAGNET -> PowerUpType.MAGNET
+                            UpgradeId.SPRING_BOOTS -> PowerUpType.SPRING_BOOTS
+                            UpgradeId.SCORE_2X -> PowerUpType.SCORE_2X
+                            UpgradeId.SHIELD -> PowerUpType.SHIELD
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(PaperSurface)
+                                .padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            PowerUpBadgeIcon(iconType, Modifier.size(34.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(copy.upgradeNames[upg].orEmpty(), color = InkNavy, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
+                                Text(copy.upgradeDescs[upg].orEmpty(), color = InkMuted, fontSize = 10.sp, lineHeight = 13.sp)
+                                Spacer(Modifier.height(4.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    for (i in 1..upg.maxLevel) {
+                                        Box(Modifier.width(16.dp).height(5.dp).clip(CircleShape).background(if (i <= level) EmeraldOk else Color(0xFFCBC1AF)))
+                                    }
+                                }
+                            }
+                            TactileButton(
+                                label = if (maxed) copy.maxLevel else "$cost",
+                                bgColor = if (maxed) Color(0xFFCBD5E1) else if (canBuy) EmeraldOk else Color(0xFFC5BAA8),
+                                lipColor = if (maxed) Color(0xFF94A3B8) else if (canBuy) EmeraldOkDark else Color(0xFFA69B89),
+                                textColor = if (maxed) InkNavy else Color.White,
+                                fontSize = 12,
+                                enabled = canBuy,
+                                onClick = { onPurchaseUpgrade(upg) },
+                                modifier = Modifier.width(68.dp).height(38.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TrophiesModal(
+    profile: PlayerProfile,
+    copy: LocalizedText,
+    onClaimAchievement: (AchievementId) -> Unit,
+    onClose: () -> Unit
+) {
+    var tab by remember { mutableStateOf(0) } // 0 = Achievements, 1 = Top-5 Local Records
+    val claimableCount = profile.claimableAchievementCount()
 
     Box(
         modifier = Modifier
@@ -937,7 +1284,7 @@ private fun HangarModal(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(copy.shop, color = Color.White, fontWeight = FontWeight.Black, fontSize = 18.sp, letterSpacing = 1.5.sp)
+                Text(copy.trophies, color = Color.White, fontWeight = FontWeight.Black, fontSize = 18.sp, letterSpacing = 1.5.sp)
                 CoinPill(amount = profile.walletCoins)
             }
 
@@ -946,119 +1293,186 @@ private fun HangarModal(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 TactileButton(
-                    label = copy.craftsTab,
-                    bgColor = if (tab == 1) SignalAmber else PaperSurface,
-                    lipColor = if (tab == 1) SignalAmberDark else Color(0xFFC5BAA8),
-                    textColor = InkNavy,
-                    onClick = { tab = 1 },
-                    modifier = Modifier.weight(1f).height(42.dp)
-                )
-                TactileButton(
-                    label = copy.upgradesTab,
+                    label = if (claimableCount > 0) "${copy.achievementsTab} (+$claimableCount)" else copy.achievementsTab,
                     bgColor = if (tab == 0) SignalAmber else PaperSurface,
                     lipColor = if (tab == 0) SignalAmberDark else Color(0xFFC5BAA8),
                     textColor = InkNavy,
+                    fontSize = 11,
                     onClick = { tab = 0 },
-                    modifier = Modifier.weight(1f).height(42.dp)
+                    modifier = Modifier.weight(1f).height(40.dp)
+                )
+                TactileButton(
+                    label = copy.recordsTab,
+                    bgColor = if (tab == 1) SignalAmber else PaperSurface,
+                    lipColor = if (tab == 1) SignalAmberDark else Color(0xFFC5BAA8),
+                    textColor = InkNavy,
+                    fontSize = 11,
+                    onClick = { tab = 1 },
+                    modifier = Modifier.weight(1f).height(40.dp)
                 )
             }
 
-            Column(modifier = Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 240.dp, max = 380.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 if (tab == 0) {
-                    UpgradeId.entries.forEach { upg ->
-                        val level = profile.upgrades[upg] ?: 1
-                        val maxed = level >= upg.maxLevel
-                        val cost = upg.costForNextLevel(level)
-                        val canBuy = !maxed && profile.walletCoins >= cost
-                        val iconType = when (upg) {
-                            UpgradeId.MAGNET -> PowerUpType.MAGNET
-                            UpgradeId.SPRING_BOOTS -> PowerUpType.SPRING_BOOTS
-                            UpgradeId.SCORE_2X -> PowerUpType.SCORE_2X
-                            UpgradeId.SHIELD -> PowerUpType.SHIELD
-                        }
+                    AchievementId.entries.forEach { ach ->
+                        val prog = profile.achievementProgress(ach)
+                        val unlocked = profile.isAchievementUnlocked(ach)
+                        val claimed = ach in profile.claimedAchievements
+                        val canClaim = unlocked && !claimed
+                        val frac = (prog.toFloat() / ach.target.coerceAtLeast(1)).coerceIn(0f, 1f)
+
                         Row(
-                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(PaperSurface).padding(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(if (claimed) Color(0xFFD9F3E7) else PaperSurface)
+                                .border(
+                                    width = if (canClaim) 2.dp else 0.dp,
+                                    color = if (canClaim) EmeraldOk else Color.Transparent,
+                                    shape = RoundedCornerShape(14.dp)
+                                )
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            PowerUpBadgeIcon(iconType, Modifier.size(36.dp))
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(copy.upgradeNames[upg].orEmpty(), color = InkNavy, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
-                                Text(copy.upgradeDescs[upg].orEmpty(), color = InkMuted, fontSize = 11.sp, lineHeight = 14.sp)
-                                Spacer(Modifier.height(5.dp))
-                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    for (i in 1..upg.maxLevel) {
-                                        Box(Modifier.width(18.dp).height(5.dp).clip(CircleShape).background(if (i <= level) EmeraldOk else Color(0xFFCBC1AF)))
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = copy.achievementNames[ach].orEmpty(),
+                                        color = InkNavy,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 13.sp
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(InkNavy)
+                                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                                    ) {
+                                        Text("+${ach.rewardCoins}", color = SignalAmber, fontWeight = FontWeight.Black, fontSize = 9.sp)
                                     }
                                 }
+                                Spacer(Modifier.height(2.dp))
+                                Text(copy.achievementDescs[ach].orEmpty(), color = InkMuted, fontSize = 11.sp, lineHeight = 13.sp)
+                                Spacer(Modifier.height(6.dp))
+                                Box(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.08f))) {
+                                    Box(
+                                        Modifier
+                                            .fillMaxWidth(frac)
+                                            .height(6.dp)
+                                            .clip(CircleShape)
+                                            .background(if (unlocked) EmeraldOk else SignalAmber)
+                                    )
+                                }
                             }
+
                             TactileButton(
-                                label = if (maxed) copy.maxLevel else "$cost",
-                                bgColor = if (maxed) Color(0xFFCBD5E1) else if (canBuy) EmeraldOk else Color(0xFFC5BAA8),
-                                lipColor = if (maxed) Color(0xFF94A3B8) else if (canBuy) EmeraldOkDark else Color(0xFFA69B89),
-                                textColor = if (maxed) InkNavy else Color.White,
-                                fontSize = 12,
-                                enabled = canBuy,
-                                onClick = { onPurchaseUpgrade(upg) },
-                                modifier = Modifier.width(68.dp).height(40.dp)
+                                label = when {
+                                    claimed -> copy.claimed
+                                    canClaim -> copy.claimReward
+                                    else -> "$prog/${ach.target}"
+                                },
+                                bgColor = when {
+                                    canClaim -> EmeraldOk
+                                    claimed -> Color(0xFFB7E4CE)
+                                    else -> Color(0xFFD6CEC0)
+                                },
+                                lipColor = when {
+                                    canClaim -> EmeraldOkDark
+                                    claimed -> Color(0xFF8CCFB0)
+                                    else -> Color(0xFFB8AFA0)
+                                },
+                                textColor = if (canClaim) Color.White else InkNavy,
+                                fontSize = 10,
+                                enabled = canClaim,
+                                onClick = { onClaimAchievement(ach) },
+                                modifier = Modifier.width(74.dp).height(38.dp)
                             )
                         }
                     }
                 } else {
-                    val crafts = HoverCraftModel.entries
-                    for (r in 0..1) {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            for (c in 0..1) {
-                                val craft = crafts[r * 2 + c]
-                                val owned = craft in profile.unlockedCrafts
-                                val active = profile.selectedCraft == craft
-                                val canBuy = !owned && profile.walletCoins >= craft.cost
-                                Column(
+                    if (profile.topRuns.isEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 48.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = copy.noRecordsYet,
+                                color = InkMuted,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    } else {
+                        profile.topRuns.forEachIndexed { idx, rec ->
+                            val rankBg = when (idx) {
+                                0 -> SignalAmber
+                                1 -> Color(0xFFCBD5E1)
+                                2 -> Color(0xFFD99B66)
+                                else -> InkNavy
+                            }
+                            val rankFg = if (idx < 3) InkNavy else Color.White
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(PaperSurface)
+                                    .border(
+                                        width = if (idx == 0) 2.dp else 0.dp,
+                                        color = if (idx == 0) SignalAmber else Color.Transparent,
+                                        shape = RoundedCornerShape(14.dp)
+                                    )
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Box(
                                     modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(PaperSurface)
-                                        .border(2.dp, if (active) SignalAmber else Color.Transparent, RoundedCornerShape(14.dp))
-                                        .padding(10.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
+                                        .size(32.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(rankBg),
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    HoverCraftPreview(craft, Modifier.size(62.dp))
-                                    Spacer(Modifier.height(4.dp))
-                                    Text(copy.craftNames[craft].orEmpty(), color = InkNavy, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp, textAlign = TextAlign.Center)
-                                    Text(copy.craftDescs[craft].orEmpty(), color = InkMuted, fontSize = 10.sp, textAlign = TextAlign.Center, lineHeight = 12.sp)
-                                    Spacer(Modifier.height(8.dp))
-                                    TactileButton(
-                                        label = when {
-                                            active -> copy.equipped
-                                            owned -> copy.equip
-                                            else -> "${craft.cost}"
-                                        },
-                                        bgColor = when {
-                                            active -> SignalAmber
-                                            owned -> InkNavy
-                                            canBuy -> EmeraldOk
-                                            else -> Color(0xFFC5BAA8)
-                                        },
-                                        lipColor = when {
-                                            active -> SignalAmberDark
-                                            owned -> Color(0xFF0E1722)
-                                            canBuy -> EmeraldOkDark
-                                            else -> Color(0xFFA69B89)
-                                        },
-                                        textColor = if (active) InkNavy else Color.White,
-                                        fontSize = 11,
-                                        enabled = owned || canBuy,
-                                        onClick = { onSelectOrBuyCraft(craft) },
-                                        modifier = Modifier.fillMaxWidth().height(36.dp)
+                                    Text("#${idx + 1}", color = rankFg, fontWeight = FontWeight.Black, fontSize = 13.sp)
+                                }
+                                HoverCraftPreview(rec.craft, Modifier.size(36.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = rec.score.toString(),
+                                        style = TextStyle(color = InkNavy, fontWeight = FontWeight.Black, fontSize = 18.sp, fontFeatureSettings = "tnum")
+                                    )
+                                    Text(
+                                        text = "${rec.distanceMeters} m  ·  ${rec.citiesVisited} ${copy.citiesLabel}",
+                                        color = InkMuted,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 11.sp
                                     )
                                 }
+                                Text(
+                                    text = rec.craft.id.uppercase(),
+                                    color = InkNavy.copy(alpha = 0.7f),
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 10.sp
+                                )
                             }
                         }
                     }
                 }
             }
 
-            Spacer(Modifier.height(14.dp))
             TactileButton(
                 label = copy.close,
                 bgColor = InkNavy,

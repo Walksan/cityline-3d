@@ -132,6 +132,18 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     },
+                    onHangarVisibilityChanged = { active, craft ->
+                        glView?.runOnEngine { engine.setHangarShowcase(active, craft) }
+                    },
+                    onPreviewCraft = { craft ->
+                        glView?.runOnEngine { engine.setHangarPreviewCraft(craft) }
+                    },
+                    onSpinHangar = { deltaDeg ->
+                        glView?.queueEvent { engine.spinHangarByDegrees(deltaDeg) }
+                    },
+                    onClaimAchievement = { id ->
+                        glView?.runOnEngine { engine.claimAchievement(id) }
+                    },
                     onSettingsChanged = { updated ->
                         settingsState = updated
                         storage.saveSettings(updated)
@@ -152,9 +164,12 @@ class MainActivity : ComponentActivity() {
         if (settingsState.hapticsEnabled) {
             when (event) {
                 GameEvent.JUMP, GameEvent.SLIDE, GameEvent.PUZZLE_TAP -> vibrate(12L, 65)
-                GameEvent.CLOSE_CALL, GameEvent.POWERUP_COLLECTED, GameEvent.RANDOM_EVENT_START -> vibrate(18L, 110)
+                GameEvent.CLOSE_CALL, GameEvent.POWERUP_COLLECTED, GameEvent.RANDOM_EVENT_START,
+                GameEvent.RAMP_LAUNCH, GameEvent.SKY_RING_PASSED -> vibrate(18L, 110)
                 GameEvent.PUZZLE_SUCCESS, GameEvent.CITY_TRANSITION,
-                GameEvent.MISSION_SET_COMPLETE, GameEvent.RANDOM_EVENT_CLEAR -> vibrate(28L, 150)
+                GameEvent.MISSION_SET_COMPLETE, GameEvent.RANDOM_EVENT_CLEAR,
+                GameEvent.BOSS_ESCAPED, GameEvent.ACHIEVEMENT_CLAIMED -> vibrate(28L, 155)
+                GameEvent.BOSS_LOCK_FIRE -> vibrate(22L, 130)
                 GameEvent.SHIELD_BREAK, GameEvent.PUZZLE_FAIL, GameEvent.CRASH_OFFER_REVIVE -> vibrate(48L, 210)
                 GameEvent.GAME_OVER -> vibrate(75L, 240)
                 else -> Unit
