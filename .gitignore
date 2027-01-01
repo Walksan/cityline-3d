@@ -13,6 +13,7 @@ captures/
 .externalNativeBuild/
 .cxx/
 
-# Keystores
+# Keystores (keep release keystores ignored; track shared CI debug.keystore for seamless in-place updates)
 *.jks
 *.keystore
+!app/debug.keystore

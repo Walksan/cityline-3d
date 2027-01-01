@@ -59,17 +59,15 @@ jobs:
           APK_NAME="cityline-3d-${TAG}-debug.apk"
           cp app/build/outputs/apk/debug/app-debug.apk "$APK_NAME"
           sed 's/^          //' <<EOF > release-notes.md
-          ## CITYLINE 3D — Native C++20 Edition
+          ## CITYLINE 3D — Native C++20 Edition (${TAG})
 
-          - **Native C++20 OpenGL ES 3.0 Engine (\`libcityline_native.so\`)** compiled for \`arm64-v8a\`, \`armeabi-v7a\`, and \`x86_64\`
-          - **Multi-pass HDR Bloom**, **ACES Filmic Tone Mapping**, kinetic chromatic speed-warp, wet-road rain reflections, streetlight pools, and dynamic hover-craft headlight cones
-          - **600-particle zero-GC C++ physics pool**
-          - **4 Sculpted 3D Hover-Crafts:** Vortex, Valkyrie, Phantom, Solaris
-          - **5 World-Tour Cities (Randomized Route):** Istanbul, Tokyo, Paris, New York, Cairo
-          - **6 Random Street Events:** Rain Storm, Cargo Drone, Night Blackout, Rush Convoy, Tailwind Tunnel, Roadwork Gauntlet
-          - **Core Runner Systems:** Free-drag steering, Hover-Jump, Aero-Skim, Fast-Drop, Hangar upgrades, Missions, Revive, Daily Bonus, 3D Graphics/Camera/Sensitivity Settings, and 4 Languages (TR, EN, DE, ES)
+          - **Native C++20 OpenGL ES 3.0 PBR Engine (\`libcityline_native.so\`)** compiled for \`arm64-v8a\`, \`armeabi-v7a\`, and \`x86_64\`
+          - **39 Photorealistic 1024×1024 PBR Textures** (Asphalt, Granite Sidewalk, 7 City Facades, Titanium Craft Hull, Corrugated Shipping Containers, Park Grass, Fresnel Ocean/Flood Water)
+          - **7 World-Tour Cities & 6 Seamless District Zones:** Istanbul, Tokyo, Paris, New York, Cairo, London, Dubai — Downtown, Bridge, Tunnel, Harbor, Park, Bazaar
+          - **3D Rigid-Body Crash & Destruction Physics** + **Random Natural Disasters** (Earthquake with collapsing buildings & Flash Flood with rising water)
+          - **ALPHA PLATFORM Studio Launch Splash** & Persistent Debug Signing for seamless in-place updates
 
-          ### Install
+          ### Install / Update
           Download \`${APK_NAME}\` below and install on Android 8.0+ (API 26+).
           EOF
           gh release create "$TAG" "$APK_NAME" \
