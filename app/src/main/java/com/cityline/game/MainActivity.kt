@@ -31,6 +31,10 @@ import com.cityline.game.storage.GameStorage
 import com.cityline.game.ui.AlphaPlatformSplashOverlay
 import com.cityline.game.ui.City3DGLSurfaceView
 import com.cityline.game.ui.CitylineUiLayer
+import com.cityline.game.update.UpdateChecker
+import com.cityline.game.update.UpdateUiState
+import java.io.File
+import java.util.concurrent.Executors
 
 class MainActivity : ComponentActivity() {
 
@@ -38,12 +42,15 @@ class MainActivity : ComponentActivity() {
     private lateinit var engine: GameEngine
     private lateinit var soundEngine: SoundEngine
     private var glView: City3DGLSurfaceView? = null
+    private val updateExecutor = Executors.newSingleThreadExecutor()
+    private var pendingInstallApk: File? = null
 
     private var hudState by mutableStateOf(HudSnapshot())
     private var profileState by mutableStateOf(PlayerProfile())
     private var settingsState by mutableStateOf(GameSettings())
     private var languageState by mutableStateOf(AppLanguage.TR)
     private var showSplash by mutableStateOf(true)
+    private var updateState by mutableStateOf(UpdateUiState())
 
     private fun currentEpochDay(): Long = System.currentTimeMillis() / 86_400_000L
 
@@ -56,6 +63,10 @@ class MainActivity : ComponentActivity() {
         languageState = storage.language
         settingsState = storage.loadSettings()
         profileState = storage.loadProfile()
+
+        val installedVer = UpdateChecker.getInstalledVersionName(applicationContext)
+        updateState = UpdateUiState(installedVersion = installedVer)
+        checkForUpdates(manual = false)
 
         soundEngine = SoundEngine().apply { enabled = settingsState.soundEnabled }
         engine = GameEngine().apply {
@@ -88,6 +99,7 @@ class MainActivity : ComponentActivity() {
                     settings = settingsState,
                     language = languageState,
                     canClaimDailyGift = currentEpochDay() > profileState.lastDailyGiftDay,
+                    updateState = updateState,
                     onStartRun = { startCity ->
                         glView?.runOnEngine { engine.startNewRun(startCity) }
                     },
@@ -155,13 +167,81 @@ class MainActivity : ComponentActivity() {
                     onLanguageSelected = { lang ->
                         languageState = lang
                         storage.language = lang
-                    }
+                    },
+                    onStartUpdateDownload = { startUpdateDownload() },
+                    onDismissUpdate = { updateState = updateState.copy(dismissed = true) },
+                    onManualCheckUpdates = { checkForUpdates(manual = true) }
                 )
 
                 if (showSplash) {
                     AlphaPlatformSplashOverlay(
                         onFinished = { showSplash = false }
                     )
+                }
+            }
+        }
+    }
+
+    private fun checkForUpdates(manual: Boolean) {
+        val installedVer = updateState.installedVersion
+        if (installedVer.isBlank()) return
+        if (manual) {
+            updateState = updateState.copy(checking = true, upToDateNotice = false, downloadFailed = false)
+        }
+        updateExecutor.execute {
+            val found = runCatching { UpdateChecker.checkLatestRelease(installedVer) }.getOrNull()
+            runOnUiThread {
+                updateState = if (found != null) {
+                    updateState.copy(
+                        available = found,
+                        checking = false,
+                        dismissed = false,
+                        upToDateNotice = false,
+                        downloadFailed = false
+                    )
+                } else {
+                    updateState.copy(
+                        checking = false,
+                        upToDateNotice = manual
+                    )
+                }
+            }
+        }
+    }
+
+    private fun startUpdateDownload() {
+        val release = updateState.available ?: return
+        if (updateState.downloading) return
+        updateState = updateState.copy(
+            downloading = true,
+            downloadProgress = 0.02f,
+            downloadFailed = false,
+            needsInstallPermission = false
+        )
+        updateExecutor.execute {
+            val downloaded = runCatching {
+                UpdateChecker.downloadApk(
+                    context = applicationContext,
+                    apkUrl = release.apkUrl,
+                    expectedBytes = release.apkSizeBytes,
+                    onProgress = { prog ->
+                        runOnUiThread {
+                            updateState = updateState.copy(downloadProgress = prog)
+                        }
+                    }
+                )
+            }.getOrNull()
+
+            runOnUiThread {
+                if (downloaded == null) {
+                    updateState = updateState.copy(downloading = false, downloadFailed = true)
+                    return@runOnUiThread
+                }
+                updateState = updateState.copy(downloading = false, downloadProgress = 1f)
+                val launched = runCatching { UpdateChecker.launchApkInstall(this, downloaded) }.getOrDefault(false)
+                if (!launched) {
+                    pendingInstallApk = downloaded
+                    updateState = updateState.copy(needsInstallPermission = true)
                 }
             }
         }
@@ -217,6 +297,12 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         glView?.onResume()
+        val pending = pendingInstallApk
+        if (pending != null && pending.exists() && packageManager.canRequestPackageInstalls()) {
+            pendingInstallApk = null
+            updateState = updateState.copy(needsInstallPermission = false)
+            runCatching { UpdateChecker.launchApkInstall(this, pending) }
+        }
     }
 
     override fun onPause() {
@@ -229,6 +315,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        updateExecutor.shutdownNow()
         glView?.releaseGl()
         soundEngine.release()
     }

@@ -74,6 +74,7 @@ import com.cityline.game.puzzle.ActiveBorderPuzzle
 import com.cityline.game.puzzle.ActiveTransitGate
 import com.cityline.game.puzzle.BorderPuzzleType
 import com.cityline.game.puzzle.TransitGateKind
+import com.cityline.game.update.UpdateUiState
 import kotlin.math.roundToInt
 
 private val PaperCream = Color(0xFFFAF6EE)
@@ -97,6 +98,7 @@ fun CitylineUiLayer(
     settings: GameSettings,
     language: AppLanguage,
     canClaimDailyGift: Boolean,
+    updateState: UpdateUiState,
     onStartRun: (CityId?) -> Unit,
     onPause: () -> Unit,
     onResume: () -> Unit,
@@ -112,7 +114,10 @@ fun CitylineUiLayer(
     onSpinHangar: (Float) -> Unit,
     onClaimAchievement: (AchievementId) -> Unit,
     onSettingsChanged: (GameSettings) -> Unit,
-    onLanguageSelected: (AppLanguage) -> Unit
+    onLanguageSelected: (AppLanguage) -> Unit,
+    onStartUpdateDownload: () -> Unit,
+    onDismissUpdate: () -> Unit,
+    onManualCheckUpdates: () -> Unit
 ) {
     val copy = GameStrings.of(language)
     var openSheet by remember { mutableStateOf(HomeSheet.NONE) }
@@ -247,11 +252,23 @@ fun CitylineUiLayer(
                     copy = copy,
                     settings = settings,
                     language = language,
+                    updateState = updateState,
                     onSettingsChanged = onSettingsChanged,
                     onLanguageSelected = onLanguageSelected,
+                    onManualCheckUpdates = onManualCheckUpdates,
                     onClose = { openSheet = HomeSheet.NONE }
                 )
                 HomeSheet.NONE -> Unit
+            }
+
+            val release = updateState.available
+            if (release != null && !updateState.dismissed) {
+                UpdateAvailableModal(
+                    copy = copy,
+                    updateState = updateState,
+                    onUpdateNow = onStartUpdateDownload,
+                    onLater = onDismissUpdate
+                )
             }
         }
     }
@@ -1546,8 +1563,10 @@ private fun SettingsModal(
     copy: LocalizedText,
     settings: GameSettings,
     language: AppLanguage,
+    updateState: UpdateUiState,
     onSettingsChanged: (GameSettings) -> Unit,
     onLanguageSelected: (AppLanguage) -> Unit,
+    onManualCheckUpdates: () -> Unit,
     onClose: () -> Unit
 ) {
     Box(
@@ -1582,6 +1601,44 @@ private fun SettingsModal(
                 modifier = Modifier.padding(16.dp)
             )
 
+            // Version & Manual Update Check Row
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(PaperSurface)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "v${updateState.installedVersion.substringBefore('-')}",
+                        color = InkNavy,
+                        fontWeight = FontWeight.Black,
+                        fontSize = 12.sp
+                    )
+                    if (updateState.upToDateNotice) {
+                        Text(
+                            text = copy.upToDate,
+                            color = EmeraldOk,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp
+                        )
+                    }
+                }
+                TactileButton(
+                    label = if (updateState.checking) "..." else copy.checkForUpdates,
+                    bgColor = SignalAmber,
+                    lipColor = SignalAmberDark,
+                    textColor = InkNavy,
+                    fontSize = 10,
+                    onClick = { if (!updateState.checking) onManualCheckUpdates() },
+                    modifier = Modifier.height(34.dp)
+                )
+            }
+
             TactileButton(
                 label = copy.close,
                 bgColor = InkNavy,
@@ -1590,6 +1647,170 @@ private fun SettingsModal(
                 onClick = onClose,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp).height(48.dp)
             )
+        }
+    }
+}
+
+@Composable
+private fun UpdateAvailableModal(
+    copy: LocalizedText,
+    updateState: UpdateUiState,
+    onUpdateNow: () -> Unit,
+    onLater: () -> Unit
+) {
+    val release = updateState.available ?: return
+    val currentShort = updateState.installedVersion.substringBefore('-').ifBlank { "?" }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xB8121B28))
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(horizontal = 22.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .shadow(18.dp, RoundedCornerShape(22.dp))
+                .clip(RoundedCornerShape(22.dp))
+                .background(PaperCream)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(InkNavy)
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = copy.updateAvailableTitle,
+                    color = Color.White,
+                    fontWeight = FontWeight.Black,
+                    fontSize = 16.sp,
+                    letterSpacing = 1.2.sp
+                )
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(SignalAmber)
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                ) {
+                    Text(
+                        text = release.tagName,
+                        color = InkNavy,
+                        fontWeight = FontWeight.Black,
+                        fontSize = 11.sp
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(PaperSurface)
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "v$currentShort  →  ${release.tagName}",
+                        color = InkNavy,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 13.sp
+                    )
+                    if (release.sizeMbLabel.isNotEmpty()) {
+                        Text(
+                            text = release.sizeMbLabel,
+                            color = InkMuted,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+
+                if (release.releaseNotes.isNotBlank()) {
+                    Text(
+                        text = release.releaseNotes,
+                        color = InkNavy.copy(alpha = 0.86f),
+                        fontSize = 11.sp,
+                        lineHeight = 16.sp,
+                        maxLines = 5
+                    )
+                }
+
+                if (updateState.downloading) {
+                    val pct = (updateState.downloadProgress * 100f).roundToInt().coerceIn(0, 100)
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(copy.updateDownloading, color = InkNavy, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            Text("$pct%", color = CoralAction, fontWeight = FontWeight.Black, fontSize = 12.sp)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(8.dp)
+                                .clip(CircleShape)
+                                .background(PaperSurface)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(updateState.downloadProgress.coerceIn(0.02f, 1f))
+                                    .height(8.dp)
+                                    .clip(CircleShape)
+                                    .background(EmeraldOk)
+                            )
+                        }
+                    }
+                } else {
+                    if (updateState.needsInstallPermission) {
+                        Text(
+                            text = copy.updateInstallPermHint,
+                            color = CoralAction,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp
+                        )
+                    }
+                    if (updateState.downloadFailed) {
+                        Text(
+                            text = copy.updateFailed,
+                            color = CoralAction,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        TactileButton(
+                            label = copy.updateLater,
+                            bgColor = PaperSurface,
+                            lipColor = Color(0xFFC5BAA8),
+                            textColor = InkNavy,
+                            onClick = onLater,
+                            modifier = Modifier.weight(0.9f).height(46.dp)
+                        )
+                        TactileButton(
+                            label = copy.updateNow,
+                            bgColor = EmeraldOk,
+                            lipColor = EmeraldOkDark,
+                            textColor = Color.White,
+                            onClick = onUpdateNow,
+                            modifier = Modifier.weight(1.3f).height(46.dp)
+                        )
+                    }
+                }
+            }
         }
     }
 }

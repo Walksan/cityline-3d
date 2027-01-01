@@ -435,6 +435,22 @@ class CitylineGameTest {
             assertTrue(c.dragToSpin3d.isNotBlank())
             assertTrue(c.trophies.isNotBlank())
             assertTrue(c.recordsTab.isNotBlank())
+            assertTrue(c.updateAvailableTitle.isNotBlank())
+            assertTrue(c.updateNow.isNotBlank())
+            assertTrue(c.checkForUpdates.isNotBlank())
         }
+    }
+
+    @Test
+    fun updateCheckerComparesSemanticVersionsAccurately() {
+        val uc = com.cityline.game.update.UpdateChecker
+        assertTrue(uc.isNewerVersion("2.5.2-signing", "v2.5.3"))
+        assertTrue(uc.isNewerVersion("2.5.3-updater", "v2.6.0"))
+        assertTrue(uc.isNewerVersion("2.9.9", "v3.0.0"))
+        assertFalse(uc.isNewerVersion("2.5.3-updater", "v2.5.3"))
+        assertFalse(uc.isNewerVersion("2.5.3-updater", "v2.5.2"))
+        assertFalse(uc.isNewerVersion("2.5.3-updater", "v1.9.9"))
+        assertFalse(uc.isNewerVersion("", "v2.5.3"))
+        assertFalse(uc.isNewerVersion("2.5.3", "invalid-tag"))
     }
 }
