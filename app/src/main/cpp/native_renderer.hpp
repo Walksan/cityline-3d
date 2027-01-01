@@ -52,6 +52,7 @@ public:
 
         skyProg_ = shaders::linkProgram(shaders::kQuadVert, shaders::kSkyFrag);
         worldProg_ = shaders::linkProgram(shaders::kWorldVert, shaders::kWorldFrag);
+        floodProg_ = shaders::linkProgram(shaders::kFloodVert, shaders::kFloodFrag);
         bloomExtractProg_ = shaders::linkProgram(shaders::kQuadVert, shaders::kBloomExtractFrag);
         blurProg_ = shaders::linkProgram(shaders::kQuadVert, shaders::kBlurFrag);
         compositeProg_ = shaders::linkProgram(shaders::kQuadVert, shaders::kCompositeFrag);
@@ -59,6 +60,10 @@ public:
         meshes_.init();
         particles_.reset();
         debris_.reset();
+        std::memset(wakeTrail_, 0, sizeof(wakeTrail_));
+        std::memset(splashRings_, 0, sizeof(splashRings_));
+        wakeSampleTimer_ = 0.0f;
+        splashCursor_ = 0;
         cacheUniforms();
         texturesReady_ = false;
     }
@@ -107,10 +112,11 @@ public:
         meshes_.destroy();
         if (skyProg_) glDeleteProgram(skyProg_);
         if (worldProg_) glDeleteProgram(worldProg_);
+        if (floodProg_) glDeleteProgram(floodProg_);
         if (bloomExtractProg_) glDeleteProgram(bloomExtractProg_);
         if (blurProg_) glDeleteProgram(blurProg_);
         if (compositeProg_) glDeleteProgram(compositeProg_);
-        skyProg_ = worldProg_ = bloomExtractProg_ = blurProg_ = compositeProg_ = 0;
+        skyProg_ = worldProg_ = floodProg_ = bloomExtractProg_ = blurProg_ = compositeProg_ = 0;
     }
 
     void emitEventBurst(int burstKind, float x, float y, float z, int colA, int colB) {
@@ -138,6 +144,12 @@ public:
             debris_.emitBounceSparks(x, y, glZ, vx, glVz, colA, colB, particles_);
         } else if (kind == 4) {
             debris_.emitBuildingCollapse(x, y, glZ, vx, vy, glVz, colA, colB, particles_);
+        } else if (kind == 5) {
+            float str = std::clamp(vy * 0.25f, 0.7f, 1.55f);
+            pushSplashRing(x, glZ, str);
+            particles_.emitWaterSplash(x, y, glZ, vx, vy, glVz, str, lastQuality_);
+        } else if (kind == 6) {
+            debris_.emitBuildingCrack(x, y, glZ, colA, colB, particles_);
         } else {
             debris_.emitSteamBlast(x, y, glZ, colA, colB, particles_);
         }
@@ -217,17 +229,49 @@ public:
 
         const int   thrusterHex      = palette[24];
         const int   hangarThrustHex  = palette[25];
+        lastQuality_ = quality;
 
         float physDt = (crashActive > 0) ? (dt * crashTimeScale) : dt;
+        float physSpeed = (hangarActive == 0 && (isPlaying > 0 || crashActive > 0)) ? speed : 0.0f;
+
+        // Advance reactive 3D flood wake trail & circular splash shockwave rings
+        float wakeShiftZ = physSpeed * physDt * 0.42f;
+        for (int i = 0; i < 12; ++i) {
+            if (wakeTrail_[i].intensity > 0.005f) {
+                wakeTrail_[i].z += wakeShiftZ;
+                wakeTrail_[i].halfW += physDt * 1.15f;
+                wakeTrail_[i].intensity *= std::exp(-physDt * 1.45f);
+                if (wakeTrail_[i].z > 4.5f) wakeTrail_[i].intensity = 0.0f;
+            }
+        }
+        for (int k = 0; k < 4; ++k) {
+            if (splashRings_[k].strength > 0.01f) {
+                splashRings_[k].age += physDt;
+                splashRings_[k].z += wakeShiftZ * 0.85f;
+                if (splashRings_[k].age > 1.85f) splashRings_[k].strength = 0.0f;
+            }
+        }
+
         if (isPlaying > 0 && hangarActive == 0 && crashActive == 0) {
             particles_.emitThrusterStream(playerX, playerY, -playerZ, bankAngle, thrusterHex, hasTurbo > 0, quality);
-            if (floodLevel > 0.12f && playerY < 0.45f && zoneCurrent != 2) {
-                particles_.emitWaterWake(playerX, 0.06f, -playerZ, floodLevel, quality);
+            if (floodLevel > 0.08f && zoneCurrent != 2) {
+                if (playerY < 0.65f) {
+                    wakeSampleTimer_ += physDt;
+                    if (wakeSampleTimer_ >= 0.038f) {
+                        wakeSampleTimer_ = 0.0f;
+                        for (int i = 11; i > 0; --i) wakeTrail_[i] = wakeTrail_[i - 1];
+                        float altFactor = std::clamp(1.0f - playerY / 0.65f, 0.0f, 1.0f);
+                        float skimBoost = (isSliding > 0) ? 1.45f : 1.0f;
+                        wakeTrail_[0] = {playerX, -playerZ + 0.16f, altFactor * skimBoost, 0.22f};
+                    }
+                }
+                if (playerY < 0.55f) {
+                    particles_.emitWaterWake(playerX, 0.08f, -playerZ, bankAngle, floodLevel, isSliding > 0, quality);
+                }
             }
         } else if (crashActive > 0 && crashElapsed < 2.2f) {
             particles_.emitCrashTrail(crashX, crashY, -crashZ, crashVx, -crashVz, quality);
         }
-        float physSpeed = (hangarActive == 0 && (isPlaying > 0 || crashActive > 0)) ? speed : 0.0f;
         particles_.update(physDt, physSpeed);
         debris_.update(physDt, physSpeed, particles_);
 
@@ -369,25 +413,48 @@ public:
         bindPrimaryPbrSlot(cityTexSlot);
         drawLandmark(cityId, palette, worldTime);
 
-        // 6. 6 Seamless District Zones + 7 Distinct 3D Building Archetypes + Earthquake Collapse Physics (Stride 12)!
+        // 6. 6 Seamless District Zones + 7 Distinct 3D Building Archetypes + 3-Stage Earthquake Collapse (Stride 14)!
         for (int i = 0; i < bCount; ++i) {
-            const float* b = buildings + i * 12;
+            const float* b = buildings + i * 14;
             float bx = b[0], bz = b[1], bw = b[2], bh = b[3], bd = b[4];
             int variant = static_cast<int>(b[5]);
             int hasAwning = static_cast<int>(b[6]);
             int bZone = std::clamp(static_cast<int>(b[7]), 0, 5);
             int arch = static_cast<int>(b[8]);
             float cAngle = b[9], cPitch = b[10], cSink = b[11];
+            int cMode = static_cast<int>(b[12]);
+            float cShakeX = b[13];
             if (bz < -3.5f || bz > 88.0f) continue;
 
             // Keep Bridge & Tunnel structural segments intact even on Low quality
             if (quality == 0 && bZone != 1 && bZone != 2 && (i % 2 != 0)) continue;
 
-            if (std::abs(cAngle) > 0.05f || std::abs(cPitch) > 0.05f || cSink > 0.005f) {
-                float glZ = -bz;
-                bldgXform_ = mul(Mat4::translate(bx, -cSink, glZ),
-                             mul(Mat4::rotateZ(cAngle),
-                             mul(Mat4::rotateX(cPitch), Mat4::translate(-bx, 0.0f, -glZ))));
+            bool isCollapsing = (std::abs(cAngle) > 0.05f || std::abs(cPitch) > 0.05f || cSink > 0.005f || std::abs(cShakeX) > 0.002f);
+            float sideSign = (bx < 0.0f) ? -1.0f : 1.0f;
+            float glZ = -bz;
+            bool drawStumpCap = false;
+            float stumpH = 0.0f;
+
+            if (isCollapsing) {
+                if (cMode == 0 && cSink > 0.1f) {
+                    // Snapped lower sidewalk stump after upper building trunk breaks free onto the road!
+                    float stumpRatio = std::clamp(1.0f - cSink / std::max(bh, 1.0f), 0.28f, 1.0f);
+                    stumpH = bh * stumpRatio;
+                    bldgXform_ = mul(Mat4::translate(bx + cShakeX, 0.0f, glZ),
+                                 mul(Mat4::rotateZ(cAngle * 0.25f),
+                                 mul(Mat4::scale(1.0f, stumpRatio, 1.0f), Mat4::translate(-bx, 0.0f, -glZ))));
+                    drawStumpCap = true;
+                } else if (cMode == 2) {
+                    // Vertical pancake implosion
+                    bldgXform_ = mul(Mat4::translate(bx + cShakeX, -cSink, glZ),
+                                 mul(Mat4::rotateZ(cAngle), Mat4::translate(-bx, 0.0f, -glZ)));
+                } else {
+                    // Outward topple (cMode == 1) or Phase 1 shudder pivoted cleanly at the true base edge!
+                    float pivotX = (cMode == 1) ? (bx + sideSign * (bw * 0.48f)) : (bx - sideSign * (bw * 0.48f));
+                    bldgXform_ = mul(Mat4::translate(pivotX + cShakeX, 0.0f, glZ),
+                                 mul(Mat4::rotateZ(cAngle),
+                                 mul(Mat4::rotateX(cPitch), Mat4::translate(-pivotX, 0.0f, -glZ))));
+                }
                 applyBldgXform_ = true;
             } else {
                 applyBldgXform_ = false;
@@ -414,6 +481,17 @@ public:
                 default:
                     drawDowntownBuilding(bx, bz, bw, bh, bd, variant, hasAwning, arch, cityId, palette, quality, blackout, worldTime);
                     break;
+            }
+            applyBldgXform_ = false;
+
+            if (drawStumpCap) {
+                // Jagged broken concrete rim & twisted steel rebar atop the snapped sidewalk stump!
+                drawMesh(meshes_.unitBox, trsBox(bx, stumpH - 0.08f, glZ, bw * 1.04f, 0.16f, bd * 0.96f), 0, 0xFF525B66);
+                for (int r = -1; r <= 1; ++r) {
+                    Mat4 rb = mul(Mat4::translate(bx + r * (bw * 0.24f), stumpH + 0.04f, glZ + r * 0.4f),
+                              mul(Mat4::rotateZ(-sideSign * (24.0f + r * 9.0f)), Mat4::scale(0.055f, 0.62f, 0.055f)));
+                    drawMesh(meshes_.unitBox, rb, 0, 0xFF2B3440);
+                }
             }
         }
         applyBldgXform_ = false;
@@ -487,15 +565,16 @@ public:
                 drawMesh(meshes_.unitBox, trsBox(rx, rh + 0.02f, glZ - rl * 0.48f, hw * 1.85f, 0.06f, 0.12f), 3, stripCol);
             }
 
-            // 8b. All 11 Obstacle Types with Full 3D Rigid-Body Physics Transform (Stride 13)
+            // 8b. All 12 Obstacle Types with Full 3D Rigid-Body Physics Transform (Stride 14)
             static constexpr uint32_t kContCols[4] = {0xFFC83E37u, 0xFF1D6F8Au, 0xFFD98A2Bu, 0xFF2B4C6Fu};
             for (int i = 0; i < oCount; ++i) {
-                const float* o = obstacles + i * 13;
+                const float* o = obstacles + i * 14;
                 int kind = static_cast<int>(o[0]);
                 float ox = o[1], oz = -o[2], hw = o[3], oh = o[4], bottomClear = o[5], od = o[6];
                 int colorVar = static_cast<int>(o[7]);
                 float extra = o[8];
                 float py = o[9], rotX = o[10], rotY = o[11], rotZ = o[12];
+                float extra2 = o[13];
                 if (o[2] < -4.5f || o[2] > 88.0f) continue;
 
                 bool tumbling = (py > 0.001f || std::abs(rotX) + std::abs(rotY) + std::abs(rotZ) > 0.05f);
@@ -643,28 +722,53 @@ public:
                     }
                     drawObsMesh(meshes_.unitBox, trsBox(ox, oh - 0.12f, oz + 0.05f, hw * 1.90f, 0.05f, 0.04f), 3, 0xFFFFD43B);
                 } else if (kind == 11) {
-                    // COLLAPSED_RUBBLE: Jagged fallen building masonry slabs, rebar girders & warning dust!
+                    // COLLAPSED_RUBBLE: Snapped upper skyscraper trunk swinging down across all 3 lanes & flattening to jumpable 0.46m!
+                    float prog = extra;
+                    if (prog < -0.5f) continue; // Still shuddering upright on the building during Phase 1!
+                    float fromSide = (extra2 < 0.0f) ? -1.0f : 1.0f;
+                    float pClamped = std::clamp(prog, 0.0f, 1.0f);
+                    float flatT = std::clamp((pClamped - 0.68f) / 0.32f, 0.0f, 1.0f);
+                    flatT = flatT * flatT * (3.0f - 2.0f * flatT);
+
                     bindPrimaryPbrSlot(cityTexSlot);
                     int mCol = (colorVar == 0) ? palette[6] : palette[7];
-                    float w = hw * 2.0f;
-                    drawMesh(meshes_.octaSphere, trsBox(ox, 0.015f, oz, w * 1.32f * shadowScale, 0.01f, od * 1.15f * shadowScale), 3, 0x77000000);
-                    // Main broken wall slab tilted across lane
-                    Mat4 slab1 = mul(Mat4::translate(ox, 0.0f, oz),
-                                 mul(Mat4::rotateY(14.0f), mul(Mat4::rotateZ(-11.0f), Mat4::scale(w * 0.92f, oh * 0.85f, od * 0.72f))));
-                    drawObsMesh(meshes_.unitBox, slab1, 1, mCol);
-                    // Secondary tumbled concrete block
-                    Mat4 slab2 = mul(Mat4::translate(ox + hw * 0.28f, 0.0f, oz - od * 0.22f),
-                                 mul(Mat4::rotateY(-24.0f), mul(Mat4::rotateX(16.0f), Mat4::scale(w * 0.65f, oh * 0.68f, od * 0.52f))));
-                    drawObsMesh(meshes_.unitBox, slab2, 1, palette[8]);
-                    // Twisted steel rebar girders poking out of rubble
-                    Mat4 bar1 = mul(Mat4::translate(ox - hw * 0.22f, oh * 0.68f, oz + od * 0.12f),
-                                mul(Mat4::rotateZ(32.0f), mul(Mat4::rotateX(-18.0f), Mat4::scale(0.055f, 0.68f, 0.055f))));
-                    drawObsMesh(meshes_.unitBox, bar1, 0, 0xFF2B3440);
-                    Mat4 bar2 = mul(Mat4::translate(ox + hw * 0.16f, oh * 0.58f, oz - od * 0.08f),
-                                mul(Mat4::rotateZ(-28.0f), mul(Mat4::rotateX(22.0f), Mat4::scale(0.055f, 0.62f, 0.055f))));
-                    drawObsMesh(meshes_.unitBox, bar2, 0, 0xFF2B3440);
-                    // Crisp amber seismic hazard marker along front edge for readability
-                    drawObsMesh(meshes_.unitBox, trsBox(ox, 0.06f, oz + od * 0.44f, w * 0.95f, 0.09f, 0.08f), 3, 0xFFFFB703);
+
+                    float pivotX = fromSide * 1.42f;
+                    float pivotY = (1.0f - std::clamp(pClamped * 1.15f, 0.0f, 1.0f)) * 0.95f;
+                    float rotDeg = fromSide * (10.0f + pClamped * 80.0f);
+                    float thick = 1.12f + (oh - 1.12f) * flatT; // Compresses to jumpable 0.46m height on impact!
+                    float trunkLen = 2.86f;
+                    float localCx = fromSide * (thick * 0.5f);
+
+                    // Ground shadow growing across the avenue as the building falls flat
+                    float shW = 1.2f + pClamped * 2.1f;
+                    drawMesh(meshes_.octaSphere, trsBox(ox, 0.015f, oz, shW * shadowScale, 0.01f, od * 1.18f * shadowScale), 3, 0x77000000);
+
+                    Mat4 hingeM = mul(Mat4::translate(pivotX, pivotY, oz), Mat4::rotateZ(rotDeg));
+                    // Main fractured photorealistic facade skyscraper trunk
+                    Mat4 trunkM = mul(hingeM, mul(Mat4::translate(localCx, trunkLen * 0.5f, 0.0f), Mat4::scale(thick, trunkLen, od * 0.92f)));
+                    drawObsMesh(meshes_.unitBox, trunkM, 1, mCol);
+
+                    // Rooftop cornice cap at the far end of the toppled skyscraper
+                    Mat4 roofM = mul(hingeM, mul(Mat4::translate(localCx, trunkLen, 0.0f), Mat4::scale(thick * 1.12f, 0.16f, od * 0.98f)));
+                    drawObsMesh(meshes_.unitBox, roofM, 0, palette[9]);
+
+                    // Secondary fractured facade ledge / broken masonry slab layered across top
+                    Mat4 slabM = mul(hingeM, mul(Mat4::translate(localCx * 1.08f, trunkLen * 0.45f, od * 0.10f),
+                                              mul(Mat4::rotateY(10.0f), Mat4::scale(thick * 0.88f, trunkLen * 0.52f, od * 0.62f))));
+                    drawObsMesh(meshes_.unitBox, slabM, 1, palette[8]);
+
+                    // Twisted steel rebar girders poking from the snapped break line
+                    for (float rz : {-0.48f, 0.0f, 0.48f}) {
+                        Mat4 barM = mul(hingeM, mul(Mat4::translate(localCx, -0.05f, rz),
+                                                 mul(Mat4::rotateX(rz * 24.0f), Mat4::scale(0.06f, 0.55f, 0.06f))));
+                        drawObsMesh(meshes_.unitBox, barM, 0, 0xFF2B3440);
+                    }
+
+                    // Crisp amber jump-over edge strip once the fallen structure is low enough to vault
+                    if (pClamped > 0.72f) {
+                        drawObsMesh(meshes_.unitBox, trsBox(0.0f, 0.05f, oz + od * 0.50f, 2.75f, 0.09f, 0.08f), 3, 0xFFFFB703);
+                    }
                     bindPrimaryPbrSlot(kCraftHullSlot);
                 } else {
                     drawObsMesh(meshes_.unitBox, trsBox(ox - hw + 0.05f, 0.0f, oz, 0.10f, oh, 0.14f), 0, palette[21]);
@@ -763,12 +867,28 @@ public:
                 }
             }
 
+            // 13b. Reactive 3D Displaced Flood Water Pass (with Kelvin V-wake, repulsor crater & splash shockwave rings!)
+            if (floodLevel > 0.01f && floodProg_ != 0) {
+                drawReactiveFloodSurface(
+                    camX, camY, camZ,
+                    worldTime, roadScroll, floodLevel, rainIntensity, blackout,
+                    (crashActive > 0) ? crashX : playerX,
+                    (crashActive > 0) ? crashY : playerY,
+                    (crashActive > 0) ? -crashZ : -playerZ,
+                    (isSliding > 0 && crashActive == 0) ? 1.0f : 0.0f,
+                    (hasTurbo > 0) ? 0xFFFF9F1C : thrusterHex,
+                    palette[2],
+                    zoneCurrent, zoneNext, -zoneTransZ
+                );
+            }
+
             // 14. Sculpted 3D Aerospace Hover-Craft (Normal Flight vs Full 3D Rigid-Body Crash Tumble!)
+            float floodLift = (zoneCurrent != 2) ? (floodLevel * 0.09f) : 0.0f;
             if (crashActive > 0) {
-                drawCrashedHoverCraft(crashX, crashY, -crashZ, crashPitch, crashYaw, crashRoll,
+                drawCrashedHoverCraft(crashX, crashY + floodLift * 0.4f, -crashZ, crashPitch, crashYaw, crashRoll,
                                       crashElapsed, craftStyle, thrusterHex, worldTime);
             } else {
-                drawHoverCraft(playerX, playerY, -playerZ, bankAngle, pitchAngle, hoverPhase,
+                drawHoverCraft(playerX, playerY + floodLift, -playerZ, bankAngle, pitchAngle, hoverPhase,
                                isSliding > 0, shieldCount > 0, hasTurbo > 0, invulnTimer, craftStyle, thrusterHex, worldTime);
             }
         }
@@ -787,6 +907,7 @@ public:
 private:
     GLuint skyProg_ = 0;
     GLuint worldProg_ = 0;
+    GLuint floodProg_ = 0;
     GLuint bloomExtractProg_ = 0;
     GLuint blurProg_ = 0;
     GLuint compositeProg_ = 0;
@@ -804,6 +925,7 @@ private:
     bool fboReady_ = false;
 
     int viewW_ = 1080, viewH_ = 2400;
+    int lastQuality_ = 2;
     Mat4 vp_ = Mat4::identity();
     Mat4 obsXform_ = Mat4::identity();
     Mat4 bldgXform_ = Mat4::identity();
@@ -811,6 +933,13 @@ private:
     NativeMeshLibrary meshes_;
     NativeParticleSystem particles_;
     NativeDebrisSystem debris_;
+
+    struct WakePt { float x, z, intensity, halfW; };
+    WakePt wakeTrail_[12] = {};
+    float wakeSampleTimer_ = 0.0f;
+    struct SplashRing { float x, z, age, strength; };
+    SplashRing splashRings_[4] = {};
+    int splashCursor_ = 0;
 
     GLint uSkyTop_, uSkyMid_, uSkyHorizon_, uSunColor_, uSunPos_, uAspect_, uSkyRain_, uSkyBlackout_, uSkyTime_;
     GLint uMvp_, uModel_, uTintColor_, uMatType_, uUseTextures_;
@@ -821,8 +950,75 @@ private:
     GLint uRoadScroll_, uRain_, uBlackout_, uFloodLevel_, uEarthquake_, uPlayerPos_, uThrusterColor_;
     GLint uWinLit_, uAsphalt_, uSidewalk_, uCurb_, uLane_;
     GLint uZoneCurrent_, uZoneNext_, uZoneSplitZ_, uWorldTime_;
+    GLint uFlVp_, uFlTime_, uFlRoadScroll_, uFlFloodLevel_, uFlRain_, uFlPlayerPos_, uFlPlayerSliding_;
+    GLint uFlWakeTrail_, uFlSplashRings_, uFlZoneCurrent_, uFlZoneNext_, uFlZoneSplitZ_;
+    GLint uFlWaterAlbedo_, uFlWaterNormal_, uFlWaterPbr_;
+    GLint uFlCamPos_, uFlSunDir_, uFlFogColor_, uFlFogDensity_, uFlBlackout_, uFlThrusterColor_;
     GLint uExtractScene_, uBlurTex_, uBlurDir_;
     GLint uCompScene_, uCompBloom_, uCompBloomStr_, uCompSpeedWarp_, uCompFlash_;
+
+    void pushSplashRing(float x, float glZ, float strength) {
+        splashRings_[splashCursor_] = {x, glZ, 0.0f, strength};
+        splashCursor_ = (splashCursor_ + 1) & 3;
+    }
+
+    void drawReactiveFloodSurface(
+        float camX, float camY, float camZ,
+        float worldTime, float roadScroll, float floodLevel, float rain, float blackout,
+        float px, float py, float pGlZ, float sliding,
+        int thrusterHex, int fogHex,
+        int zoneCurrent, int zoneNext, float zoneSplitGlZ
+    ) {
+        glDepthMask(GL_FALSE);
+        glUseProgram(floodProg_);
+
+        glUniformMatrix4fv(uFlVp_, 1, GL_FALSE, vp_.m);
+        glUniform1f(uFlTime_, worldTime);
+        glUniform1f(uFlRoadScroll_, roadScroll);
+        glUniform1f(uFlFloodLevel_, floodLevel);
+        glUniform1f(uFlRain_, rain);
+        glUniform3f(uFlPlayerPos_, px, py, pGlZ);
+        glUniform1f(uFlPlayerSliding_, sliding);
+
+        float wakeFlat[12 * 4];
+        for (int i = 0; i < 12; ++i) {
+            wakeFlat[i * 4 + 0] = wakeTrail_[i].x;
+            wakeFlat[i * 4 + 1] = wakeTrail_[i].z;
+            wakeFlat[i * 4 + 2] = wakeTrail_[i].intensity;
+            wakeFlat[i * 4 + 3] = wakeTrail_[i].halfW;
+        }
+        glUniform4fv(uFlWakeTrail_, 12, wakeFlat);
+
+        float ringFlat[4 * 4];
+        for (int k = 0; k < 4; ++k) {
+            ringFlat[k * 4 + 0] = splashRings_[k].x;
+            ringFlat[k * 4 + 1] = splashRings_[k].z;
+            ringFlat[k * 4 + 2] = splashRings_[k].age;
+            ringFlat[k * 4 + 3] = splashRings_[k].strength;
+        }
+        glUniform4fv(uFlSplashRings_, 4, ringFlat);
+
+        glUniform1i(uFlZoneCurrent_, zoneCurrent);
+        glUniform1i(uFlZoneNext_, zoneNext);
+        glUniform1f(uFlZoneSplitZ_, zoneSplitGlZ);
+
+        glUniform1i(uFlWaterAlbedo_, 9);
+        glUniform1i(uFlWaterNormal_, 10);
+        glUniform1i(uFlWaterPbr_, 11);
+        bindQuaternaryPbrSlot(kWaterSlot);
+
+        glUniform3f(uFlCamPos_, camX, camY, camZ);
+        glUniform3f(uFlSunDir_, 0.48f, 0.78f, 0.38f);
+        setUniformColor3(uFlFogColor_, fogHex);
+        glUniform1f(uFlFogDensity_, 0.0110f);
+        glUniform1f(uFlBlackout_, blackout);
+        setUniformColor3(uFlThrusterColor_, thrusterHex);
+
+        meshes_.floodSurface.draw();
+
+        glDepthMask(GL_TRUE);
+        glUseProgram(worldProg_);
+    }
 
     void cacheUniforms() {
         uSkyTop_ = glGetUniformLocation(skyProg_, "uSkyTop");
@@ -873,6 +1069,28 @@ private:
         uZoneNext_ = glGetUniformLocation(worldProg_, "uZoneNext");
         uZoneSplitZ_ = glGetUniformLocation(worldProg_, "uZoneSplitZ");
         uWorldTime_ = glGetUniformLocation(worldProg_, "uTime");
+
+        uFlVp_ = glGetUniformLocation(floodProg_, "uVp");
+        uFlTime_ = glGetUniformLocation(floodProg_, "uTime");
+        uFlRoadScroll_ = glGetUniformLocation(floodProg_, "uRoadScroll");
+        uFlFloodLevel_ = glGetUniformLocation(floodProg_, "uFloodLevel");
+        uFlRain_ = glGetUniformLocation(floodProg_, "uRain");
+        uFlPlayerPos_ = glGetUniformLocation(floodProg_, "uPlayerPos");
+        uFlPlayerSliding_ = glGetUniformLocation(floodProg_, "uPlayerSliding");
+        uFlWakeTrail_ = glGetUniformLocation(floodProg_, "uWakeTrail");
+        uFlSplashRings_ = glGetUniformLocation(floodProg_, "uSplashRings");
+        uFlZoneCurrent_ = glGetUniformLocation(floodProg_, "uZoneCurrent");
+        uFlZoneNext_ = glGetUniformLocation(floodProg_, "uZoneNext");
+        uFlZoneSplitZ_ = glGetUniformLocation(floodProg_, "uZoneSplitZ");
+        uFlWaterAlbedo_ = glGetUniformLocation(floodProg_, "uWaterAlbedoTex");
+        uFlWaterNormal_ = glGetUniformLocation(floodProg_, "uWaterNormalTex");
+        uFlWaterPbr_ = glGetUniformLocation(floodProg_, "uWaterPbrTex");
+        uFlCamPos_ = glGetUniformLocation(floodProg_, "uCamPos");
+        uFlSunDir_ = glGetUniformLocation(floodProg_, "uSunDir");
+        uFlFogColor_ = glGetUniformLocation(floodProg_, "uFogColor");
+        uFlFogDensity_ = glGetUniformLocation(floodProg_, "uFogDensity");
+        uFlBlackout_ = glGetUniformLocation(floodProg_, "uBlackout");
+        uFlThrusterColor_ = glGetUniformLocation(floodProg_, "uThrusterColor");
 
         uExtractScene_ = glGetUniformLocation(bloomExtractProg_, "uSceneTex");
         uBlurTex_ = glGetUniformLocation(blurProg_, "uTex");

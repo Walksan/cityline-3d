@@ -496,6 +496,7 @@ class GameEngine(
         showSlideHintFlag = false
         if (player.isGrounded) {
             player.slideTimer = SKIM_DURATION
+            emitWaterSplash(player.x, PerspectiveProjector.PLAYER_Z, 1.25f)
             onEvent?.invoke(GameEvent.SLIDE)
         } else {
             player.vy = FAST_DROP_VELOCITY
@@ -510,9 +511,21 @@ class GameEngine(
         player.vy = baseVel * tailwindBoost
         player.isGrounded = false
         jumpBufferTimer = 0f
+        emitWaterSplash(player.x, PerspectiveProjector.PLAYER_Z, 0.85f)
         advanceMission(MissionKind.JUMP_COUNT, 1)
         if (player.hasBoots) score += 20 * effectiveMultiplier()
         onEvent?.invoke(GameEvent.JUMP)
+    }
+
+    private fun emitWaterSplash(x: Float, z: Float, intensity: Float) {
+        if (floodLevel <= 0.15f || currentZone == DistrictZone.TUNNEL) return
+        queueImpactEvent(
+            ImpactBurstKind.WATER_SPLASH,
+            x, 0.08f, z,
+            player.vx * 0.5f, intensity * 4.0f, 0f,
+            0xFFEAF8FF.toInt(), 0xFF38BDF8.toInt()
+        )
+        onEvent?.invoke(GameEvent.WATER_SPLASH)
     }
 
     private fun launchFromRamp() {
@@ -740,10 +753,15 @@ class GameEngine(
             player.vy += gravity * dt
             player.y += player.vy * dt
             if (player.y <= 0f) {
+                val impactVy = abs(player.vy)
                 player.y = 0f
                 player.vy = 0f
                 player.isGrounded = true
                 player.airRingCombo = 0
+                if (floodLevel > 0.15f && currentZone != DistrictZone.TUNNEL) {
+                    emitWaterSplash(player.x, PerspectiveProjector.PLAYER_Z, (impactVy / 7.5f).coerceIn(0.75f, 1.55f))
+                    if (impactVy > 4.0f) shakeIntensity = maxOf(shakeIntensity, 0.18f)
+                }
                 onEvent?.invoke(GameEvent.LAND)
                 if (slideQueuedOnLand) {
                     slideQueuedOnLand = false
@@ -935,44 +953,111 @@ class GameEngine(
     }
 
     private fun triggerRandomBuildingCollapse() {
-        val candidates = buildings.filter {
-            !it.collapseTriggered &&
-                it.z in 24f..68f &&
-                it.zone != DistrictZone.BRIDGE &&
-                it.zone != DistrictZone.TUNNEL
+        val roll = random.nextFloat()
+        var mode = when {
+            roll < 0.58f -> 0 // Inward snap onto all 3 road lanes as jumpable fallen skyscraper!
+            roll < 0.82f -> 1 // Outward topple away from road
+            else -> 2         // Vertical pancake implosion
         }
-        if (candidates.isEmpty()) return
-        val b = candidates.random(random)
-        val fallInward = random.nextFloat() < 0.56f
-        b.collapseTriggered = true
-        // Mat4::rotateZ(+deg) tilts +Y toward -X (left); rotateZ(-deg) tilts +Y toward +X (right)
-        b.collapseDir = if (fallInward) {
-            if (b.x < 0f) -1f else 1f
-        } else {
-            if (b.x < 0f) 1f else -1f
-        }
-        b.collapseVel = 18f + random.nextFloat() * 14f
-        b.collapsePitch = (random.nextFloat() - 0.5f) * 26f
-        b.impactEmitted = false
 
-        // When a building topples inward toward the avenue, crash a dodgeable concrete rubble pile onto that outer lane!
-        if (fallInward) {
-            val laneX = if (b.x < 0f) -0.56f else 0.56f
-            val crowded = obstacles.count { abs(it.z - b.z) < 7.5f } >= 2
-            if (!crowded) {
-                obstacles.add(
-                    Obstacle(
-                        id = nextEntityId++,
-                        kind = ObstacleKind.COLLAPSED_RUBBLE,
-                        x = laneX,
-                        z = b.z,
-                        halfWidth = 0.30f,
-                        height = 0.86f,
-                        depth = 1.65f,
-                        colorVariant = b.wallVariant
-                    )
-                )
+        val target: StreetBuilding? = if (mode == 0) {
+            val inwardCands = buildings.filter { b ->
+                !b.collapseTriggered &&
+                    b.z in 42f..72f &&
+                    b.zone != DistrictZone.BRIDGE &&
+                    b.zone != DistrictZone.TUNNEL &&
+                    obstacles.none { it.kind == ObstacleKind.COLLAPSED_RUBBLE && abs(it.z - b.z) < 18.0f }
             }
+            if (inwardCands.isNotEmpty()) {
+                inwardCands.random(random)
+            } else {
+                mode = if (random.nextBoolean()) 1 else 2
+                buildings.filter {
+                    !it.collapseTriggered &&
+                        it.z in 28f..68f &&
+                        it.zone != DistrictZone.BRIDGE &&
+                        it.zone != DistrictZone.TUNNEL
+                }.randomOrNull(random)
+            }
+        } else {
+            buildings.filter {
+                !it.collapseTriggered &&
+                    it.z in 28f..68f &&
+                    it.zone != DistrictZone.BRIDGE &&
+                    it.zone != DistrictZone.TUNNEL
+            }.randomOrNull(random)
+        }
+
+        val b = target ?: return
+        b.collapseTriggered = true
+        b.collapsePhase = 1
+        b.collapseMode = mode
+        b.collapseTimer = 0f
+        b.collapseBounce = 0f
+        b.collapseShakeX = 0f
+        b.impactEmitted = false
+        b.linkedObstacleId = 0L
+
+        if (mode == 0) {
+            val fromSide = if (b.x < 0f) -1f else 1f
+            // rotateZ(+deg) tilts +Y left (-X); rotateZ(-deg) tilts +Y right (+X)
+            b.collapseDir = fromSide
+            b.collapseVel = 14f
+            b.collapsePitch = 0f
+
+            // Clear pre-existing hazards within ±5.5m so the jump-over zone is 100% fair!
+            obstacles.removeAll { it.kind != ObstacleKind.COLLAPSED_RUBBLE && abs(it.z - b.z) < 5.5f }
+
+            val obsId = nextEntityId++
+            obstacles.add(
+                Obstacle(
+                    id = obsId,
+                    kind = ObstacleKind.COLLAPSED_RUBBLE,
+                    x = 0f,
+                    z = b.z,
+                    halfWidth = 0.94f,
+                    height = 0.46f,
+                    depth = 2.00f,
+                    colorVariant = b.wallVariant,
+                    activeState = 0f, // Waits during 0.36s seismic shudder before snapping!
+                    collapseFromSide = fromSide,
+                    collapseProgress = 0f,
+                    collapseFallVel = 0.12f,
+                    impactEmitted = false
+                )
+            )
+            b.linkedObstacleId = obsId
+
+            if (!hasJumped) showJumpHintFlag = true
+            // Intuitive golden coin arc guiding player smoothly over the fallen building!
+            coins.add(Coin(nextEntityId++, 0f, 0.88f, b.z - 1.3f, phase = 0f, value = 2))
+            coins.add(Coin(nextEntityId++, 0f, 1.02f, b.z, phase = 0.5f, value = 2))
+            coins.add(Coin(nextEntityId++, 0f, 0.88f, b.z + 1.3f, phase = 1.0f, value = 2))
+
+            queueImpactEvent(
+                ImpactBurstKind.BUILDING_CRACK,
+                b.x - b.collapseDir * 0.5f,
+                1.2f,
+                b.z,
+                0f, 1.8f, 0f,
+                currentPalette.buildingWallA,
+                0xFFD4C5A9.toInt()
+            )
+            onEvent?.invoke(GameEvent.BUILDING_CRACK)
+        } else {
+            b.collapseDir = if (b.x < 0f) 1f else -1f
+            b.collapseVel = 12f
+            b.collapsePitch = (random.nextFloat() - 0.5f) * 18f
+            queueImpactEvent(
+                ImpactBurstKind.BUILDING_CRACK,
+                b.x,
+                1.0f,
+                b.z,
+                0f, 1.6f, 0f,
+                currentPalette.buildingWallA,
+                0xFFD4C5A9.toInt()
+            )
+            onEvent?.invoke(GameEvent.BUILDING_CRACK)
         }
     }
 
@@ -1547,6 +1632,32 @@ class GameEngine(
                 }
             } else if (obs.kind == ObstacleKind.RAIL_CROSSING && !obs.shattered) {
                 obs.activeState = ((46f - obs.z) / 22f).coerceIn(0f, 1f)
+            } else if (obs.kind == ObstacleKind.COLLAPSED_RUBBLE && !obs.shattered) {
+                if (obs.activeState >= 0.5f) {
+                    if (!obs.impactEmitted) {
+                        val accel = 1.75f + 4.8f * sin(obs.collapseProgress.coerceIn(0f, 1f) * (PI.toFloat() * 0.5f))
+                        obs.collapseFallVel += accel * dt
+                        obs.collapseProgress = (obs.collapseProgress + obs.collapseFallVel * dt).coerceAtMost(1f)
+                        if (obs.collapseProgress >= 1f) {
+                            obs.impactEmitted = true
+                            obs.collapseBounceAmp = 0.07f
+                            shakeIntensity = maxOf(shakeIntensity, 0.72f)
+                            screenFlashColor = 0xFFD97706.toInt()
+                            screenFlashAlpha = maxOf(screenFlashAlpha, 0.18f)
+                            queueImpactEvent(
+                                ImpactBurstKind.BUILDING_COLLAPSE,
+                                0f, 0.45f, obs.z,
+                                -obs.collapseFromSide * 4.2f, 5.8f, 1.5f,
+                                currentPalette.buildingWallA,
+                                0xFFD4C5A9.toInt()
+                            )
+                            onEvent?.invoke(GameEvent.BUILDING_COLLAPSE)
+                        }
+                    } else {
+                        obs.collapseBounceAmp *= exp(-dt * 7.8f)
+                        obs.collapseProgress = 1f - abs(sin(worldTime * 22f)) * obs.collapseBounceAmp
+                    }
+                }
             }
             if (obs.z < -3.0f) {
                 iter.remove()
@@ -1556,6 +1667,8 @@ class GameEngine(
 
             // Steam vents are harmless while dormant or in warning telegraph phase
             if (obs.kind == ObstacleKind.STEAM_VENT && obs.activeState < 0.55f) continue
+            // Falling upper building trunk is still high in mid-air until 72% toppled
+            if (obs.kind == ObstacleKind.COLLAPSED_RUBBLE && obs.collapseProgress < 0.72f) continue
 
             val zHalf = obs.depth * 0.5f + 0.24f
             if (abs(obs.z - playerZ) < zHalf) {
@@ -1569,6 +1682,22 @@ class GameEngine(
 
                 if (lateralDist < hitHalfW && verticalOverlap) {
                     handleObstacleHit(obs)
+                } else if (obs.kind == ObstacleKind.COLLAPSED_RUBBLE && !obs.vaultedCounted &&
+                    lateralDist < hitHalfW && playerBottom >= obs.height - 0.06f
+                ) {
+                    obs.vaultedCounted = true
+                    val bonus = 60 * effectiveMultiplier()
+                    score += bonus
+                    runCoins += 3
+                    advanceMission(MissionKind.COLLECT_COINS, 3)
+                    showCallout(CalloutKind.RUBBLE_VAULT, "+$bonus")
+                    onEvent?.invoke(GameEvent.RUBBLE_VAULT)
+                    queueImpactEvent(
+                        ImpactBurstKind.GROUND_BOUNCE,
+                        player.x, obs.height + 0.04f, obs.z,
+                        0f, 2.2f, 2.0f,
+                        0xFFFFD43B.toInt(), 0xFFD4C5A9.toInt()
+                    )
                 } else if (isSkimObstacle && !obs.slidUnderCounted &&
                     lateralDist < hitHalfW && player.isSliding && playerTop <= obs.bottomClearance + 0.06f
                 ) {
@@ -1816,12 +1945,21 @@ class GameEngine(
                 obs.wz *= 0.72f
                 obs.bounceCount++
                 if (obs.bounceCount <= 3) {
-                    queueImpactEvent(
-                        ImpactBurstKind.GROUND_BOUNCE,
-                        obs.x, 0.08f, obs.z,
-                        obs.vx, 2.0f, obs.vz,
-                        0xFFFFB703.toInt(), 0xFFFFF5CC.toInt()
-                    )
+                    if (floodLevel > 0.2f && currentZone != DistrictZone.TUNNEL) {
+                        queueImpactEvent(
+                            ImpactBurstKind.WATER_SPLASH,
+                            obs.x, 0.08f, obs.z,
+                            obs.vx * 0.5f, 3.6f, obs.vz * 0.4f,
+                            0xFFEAF8FF.toInt(), 0xFF38BDF8.toInt()
+                        )
+                    } else {
+                        queueImpactEvent(
+                            ImpactBurstKind.GROUND_BOUNCE,
+                            obs.x, 0.08f, obs.z,
+                            obs.vx, 2.0f, obs.vz,
+                            0xFFFFB703.toInt(), 0xFFFFF5CC.toInt()
+                        )
+                    }
                 }
             } else {
                 obs.vy = 0f
@@ -1882,12 +2020,21 @@ class GameEngine(
                 crashState.wy *= 0.76f
                 crashState.bounceCount++
                 shakeIntensity = maxOf(shakeIntensity, (0.46f / crashState.bounceCount).coerceAtLeast(0.14f))
-                queueImpactEvent(
-                    ImpactBurstKind.GROUND_BOUNCE,
-                    crashState.x, 0.08f, crashState.z,
-                    crashState.vx, 2.4f, crashState.vz,
-                    0xFFFFB703.toInt(), 0xFFFF595E.toInt()
-                )
+                if (floodLevel > 0.2f && currentZone != DistrictZone.TUNNEL) {
+                    queueImpactEvent(
+                        ImpactBurstKind.WATER_SPLASH,
+                        crashState.x, 0.08f, crashState.z,
+                        crashState.vx * 0.6f, 4.4f, crashState.vz * 0.4f,
+                        0xFFEAF8FF.toInt(), 0xFF38BDF8.toInt()
+                    )
+                } else {
+                    queueImpactEvent(
+                        ImpactBurstKind.GROUND_BOUNCE,
+                        crashState.x, 0.08f, crashState.z,
+                        crashState.vx, 2.4f, crashState.vz,
+                        0xFFFFB703.toInt(), 0xFFFF595E.toInt()
+                    )
+                }
                 onEvent?.invoke(GameEvent.CRASH_BOUNCE)
             } else {
                 crashState.vy = 0f
@@ -2178,6 +2325,12 @@ class GameEngine(
         b.collapseDir = 0f
         b.collapseTriggered = false
         b.impactEmitted = false
+        b.collapsePhase = 0
+        b.collapseMode = 0
+        b.collapseTimer = 0f
+        b.collapseBounce = 0f
+        b.collapseShakeX = 0f
+        b.linkedObstacleId = 0L
         when (zone) {
             DistrictZone.DOWNTOWN -> {
                 val arch = pickDowntownArchetype(currentCityId, slotIdx)
@@ -2302,28 +2455,89 @@ class GameEngine(
         for (b in buildings) {
             b.z -= dz
             if (b.collapseTriggered) {
-                b.collapseVel = (b.collapseVel + 108f * dt).coerceAtMost(135f)
-                val maxAngle = 72f
-                b.collapseAngle = (b.collapseAngle + b.collapseDir * b.collapseVel * dt).coerceIn(-maxAngle, maxAngle)
-                val frac = (abs(b.collapseAngle) / maxAngle).coerceIn(0f, 1f)
-                b.collapseSink = frac * frac * (b.height * 0.24f)
-                if (abs(b.collapseAngle) >= 38f && !b.impactEmitted) {
-                    b.impactEmitted = true
-                    shakeIntensity = maxOf(shakeIntensity, 0.56f)
-                    val impactX = (b.x - b.collapseDir * b.height * 0.36f).coerceIn(-2.8f, 2.8f)
-                    val pal = currentPalette
-                    queueImpactEvent(
-                        ImpactBurstKind.BUILDING_COLLAPSE,
-                        impactX,
-                        0.65f,
-                        b.z,
-                        -b.collapseDir * 3.8f,
-                        5.2f,
-                        1.2f,
-                        pal.buildingWallA,
-                        0xFFD4C5A9.toInt()
-                    )
-                    onEvent?.invoke(GameEvent.BUILDING_COLLAPSE)
+                b.collapseTimer += dt
+                when (b.collapsePhase) {
+                    1 -> {
+                        // Phase 1: Seismic shudder & base fracture crack (0.36s warning!)
+                        b.collapseShakeX = sin(worldTime * 48f + b.z) * 0.085f
+                        b.collapseAngle = b.collapseDir * (b.collapseTimer / 0.36f) * 9.5f + sin(worldTime * 38f) * 2.2f
+                        if (b.collapseTimer >= 0.36f) {
+                            b.collapsePhase = 2
+                            b.collapseTimer = 0f
+                            b.collapseShakeX = 0f
+                            if (b.collapseMode == 0) {
+                                obstacles.firstOrNull { it.id == b.linkedObstacleId }?.let { linked ->
+                                    linked.activeState = 1f
+                                }
+                            }
+                        }
+                    }
+                    2 -> {
+                        when (b.collapseMode) {
+                            0 -> {
+                                // Inward snap: lower stump remains cleanly beside the sidewalk (~32% height)
+                                b.collapseAngle = b.collapseDir * 14f
+                                val targetSink = b.height * 0.68f
+                                b.collapseSink += (targetSink - b.collapseSink) * min(1f, dt * 8.5f)
+                            }
+                            1 -> {
+                                // Outward gravity inverted-pendulum topple away from the avenue
+                                val angRad = abs(b.collapseAngle) * (PI.toFloat() / 180f)
+                                b.collapseVel = (b.collapseVel + (105f + 260f * sin(angRad)) * dt).coerceAtMost(210f)
+                                b.collapseAngle = (b.collapseAngle + b.collapseDir * b.collapseVel * dt).coerceIn(-86f, 86f)
+                                if (abs(b.collapseAngle) >= 84f) {
+                                    b.collapsePhase = 3
+                                    b.collapseBounce = 4.2f
+                                    if (!b.impactEmitted) {
+                                        b.impactEmitted = true
+                                        shakeIntensity = maxOf(shakeIntensity, 0.54f)
+                                        queueImpactEvent(
+                                            ImpactBurstKind.BUILDING_COLLAPSE,
+                                            b.x - b.collapseDir * 1.4f,
+                                            0.55f,
+                                            b.z,
+                                            -b.collapseDir * 3.4f,
+                                            5.0f,
+                                            1.1f,
+                                            currentPalette.buildingWallA,
+                                            0xFFD4C5A9.toInt()
+                                        )
+                                        onEvent?.invoke(GameEvent.BUILDING_COLLAPSE)
+                                    }
+                                }
+                            }
+                            else -> {
+                                // Vertical pancake implosion
+                                b.collapseShakeX = sin(worldTime * 40f) * 0.06f
+                                b.collapseVel = (b.collapseVel + 14.5f * dt).coerceAtMost(16f)
+                                b.collapseSink = (b.collapseSink + b.collapseVel * dt).coerceAtMost(b.height * 0.84f)
+                                b.collapseAngle = sin(worldTime * 16f) * 7f
+                                if (b.collapseSink >= b.height * 0.35f && !b.impactEmitted) {
+                                    b.impactEmitted = true
+                                    shakeIntensity = maxOf(shakeIntensity, 0.52f)
+                                    queueImpactEvent(
+                                        ImpactBurstKind.BUILDING_COLLAPSE,
+                                        b.x,
+                                        0.55f,
+                                        b.z,
+                                        0f,
+                                        4.6f,
+                                        1.0f,
+                                        currentPalette.buildingWallA,
+                                        0xFFD4C5A9.toInt()
+                                    )
+                                    onEvent?.invoke(GameEvent.BUILDING_COLLAPSE)
+                                }
+                            }
+                        }
+                    }
+                    3 -> {
+                        // Post-slam damped rebound settle
+                        b.collapseBounce *= exp(-dt * 7.5f)
+                        if (b.collapseMode == 1) {
+                            b.collapseAngle = b.collapseDir * (86f - abs(sin(worldTime * 20f)) * b.collapseBounce)
+                        }
+                    }
                 }
             }
             if (b.z < -4.0f) {

@@ -151,6 +151,7 @@ public:
     GlMesh coinDisc;
     GlMesh octaSphere;
     GlMesh roadPlane;
+    GlMesh floodSurface;
     GlMesh cityVehicle;
     GlMesh rampMesh;
     GlMesh ringTorus;
@@ -165,6 +166,7 @@ public:
         coinDisc = buildCoin(16);
         octaSphere = buildIcosphereSub1();
         roadPlane = buildRoadPlane();
+        floodSurface = buildFloodSurface();
         cityVehicle = buildCityVehicle();
         rampMesh = buildRampMesh();
         ringTorus = buildRingTorus(20, 8, 1.0f, 0.135f);
@@ -190,6 +192,7 @@ public:
         coinDisc.destroy();
         octaSphere.destroy();
         roadPlane.destroy();
+        floodSurface.destroy();
         cityVehicle.destroy();
         rampMesh.destroy();
         ringTorus.destroy();
@@ -273,6 +276,39 @@ private:
     GlMesh buildRoadPlane() {
         MeshBuilder mb;
         mb.quad(-32.0f, 0.0f, 4.5f, 32.0f, 0.0f, 4.5f, 32.0f, 0.0f, -115.0f, -32.0f, 0.0f, -115.0f);
+        return mb.upload();
+    }
+
+    GlMesh buildFloodSurface() {
+        MeshBuilder mb;
+        constexpr int cols = 48;
+        constexpr int rows = 64;
+        auto sampleX = [](int i) -> float {
+            float u = (static_cast<float>(i) / static_cast<float>(cols)) * 2.0f - 1.0f;
+            return 1.45f * u + 5.05f * u * u * u; // [-6.5, +6.5], dense across road lanes!
+        };
+        auto sampleZ = [](int j) -> float {
+            float t = static_cast<float>(j) / static_cast<float>(rows);
+            return 2.5f - (14.0f * t + 42.5f * t * t); // [2.5, -54.0], dense near hover-craft!
+        };
+        for (int j = 0; j < rows; ++j) {
+            float z0 = sampleZ(j);
+            float z1 = sampleZ(j + 1);
+            float v0 = static_cast<float>(j) / static_cast<float>(rows);
+            float v1 = static_cast<float>(j + 1) / static_cast<float>(rows);
+            for (int i = 0; i < cols; ++i) {
+                float x0 = sampleX(i);
+                float x1 = sampleX(i + 1);
+                float u0 = static_cast<float>(i) / static_cast<float>(cols);
+                float u1 = static_cast<float>(i + 1) / static_cast<float>(cols);
+                mb.triUv(x0, 0.0f, z0, u0, v0,
+                         x1, 0.0f, z0, u1, v0,
+                         x1, 0.0f, z1, u1, v1, 1.0f, 1.0f, 1.0f);
+                mb.triUv(x0, 0.0f, z0, u0, v0,
+                         x1, 0.0f, z1, u1, v1,
+                         x0, 0.0f, z1, u0, v1, 1.0f, 1.0f, 1.0f);
+            }
+        }
         return mb.upload();
     }
 

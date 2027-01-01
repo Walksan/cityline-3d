@@ -143,22 +143,53 @@ public:
         }
     }
 
-    void emitWaterWake(float px, float py, float pz, float floodLevel, int quality) {
-        int n = (quality == 0) ? 1 : ((quality == 1) ? 2 : 4);
+    void emitWaterWake(float px, float py, float pz, float bankAngle, float floodLevel, bool sliding, int quality) {
+        int n = (quality == 0) ? 2 : ((quality == 1) ? 4 : 6);
+        float skimMul = sliding ? 1.85f : 1.0f;
         for (int i = 0; i < n; ++i) {
             float side = (i % 2 == 0) ? -1.0f : 1.0f;
-            float spreadX = side * (0.85f + randFloat() * 1.45f) * (0.65f + floodLevel * 0.45f);
+            float bankBoost = 1.0f + std::clamp(side * bankAngle * 0.85f, -0.35f, 0.65f);
+            float spreadX = side * (1.25f + randFloat() * 1.95f) * bankBoost * (0.65f + floodLevel * 0.45f) * (sliding ? 1.25f : 1.0f);
+            float liftY = (1.65f + randFloat() * 2.55f) * bankBoost * skimMul;
+            int col = (i % 3 == 0) ? static_cast<int>(0xEEFFFFFFu)
+                    : (i % 2 == 0) ? static_cast<int>(0xDDEAF8FFu)
+                                   : static_cast<int>(0xCC7DD3FCu);
             spawn(
-                px + side * (0.14f + randFloat() * 0.12f),
-                py + 0.04f + randFloat() * 0.08f,
-                pz + 0.25f + randFloat() * 0.25f,
+                px + side * (0.16f + randFloat() * 0.14f),
+                py + 0.04f + randFloat() * 0.10f,
+                pz + 0.14f + randFloat() * 0.34f,
                 spreadX,
-                1.35f + randFloat() * 1.85f,
-                3.2f + randFloat() * 2.4f,
-                0.048f + randFloat() * 0.042f,
-                0.28f + randFloat() * 0.24f,
-                (i % 2 == 0) ? static_cast<int>(0xDDEAF8FFu) : static_cast<int>(0xCC7DD3FCu),
+                liftY,
+                3.6f + randFloat() * 3.2f,
+                (0.052f + randFloat() * 0.048f) * (sliding ? 1.25f : 1.0f),
+                0.30f + randFloat() * 0.26f,
+                col,
                 true
+            );
+        }
+    }
+
+    void emitWaterSplash(float x, float y, float z, float vx, float vy, float vz, float intensity, int quality) {
+        int n = (quality == 0) ? 16 : ((quality == 1) ? 26 : 38);
+        float str = std::clamp(intensity, 0.65f, 1.65f);
+        for (int i = 0; i < n; ++i) {
+            float ang = (static_cast<float>(i) / static_cast<float>(n)) * 6.28318f + (randFloat() - 0.5f) * 0.32f;
+            float spd = (1.6f + randFloat() * 3.2f) * str;
+            bool isMist = (i % 4 == 0);
+            int col = isMist ? static_cast<int>(0xBBEAF8FFu)
+                    : (i % 2 == 0) ? static_cast<int>(0xFFFFFFFFu)
+                                   : static_cast<int>(0xDD7DD3FCu);
+            spawn(
+                x + std::cos(ang) * 0.20f,
+                y + 0.04f + randFloat() * 0.12f,
+                z + std::sin(ang) * 0.20f,
+                vx * 0.28f + std::cos(ang) * spd,
+                (isMist ? 1.4f : 2.8f) + randFloat() * (vy * 0.72f + 1.8f),
+                vz * 0.28f + std::sin(ang) * spd,
+                isMist ? (0.11f + randFloat() * 0.08f) : (0.048f + randFloat() * 0.045f),
+                isMist ? (0.48f + randFloat() * 0.26f) : (0.36f + randFloat() * 0.24f),
+                col,
+                !isMist
             );
         }
     }
@@ -333,36 +364,65 @@ public:
         particles.emitDirectionalSparks(x, y, z, 0.0f, 8.5f, 0.0f, 34, colA, colB, 4.6f, 1.0f);
     }
 
+    void emitBuildingCrack(
+        float x, float y, float z,
+        int colA, int colB,
+        NativeParticleSystem& particles
+    ) {
+        for (int i = 0; i < 6; ++i) {
+            spawnChunk(
+                x + (randFloat() - 0.5f) * 0.85f,
+                y + randFloat() * 1.6f,
+                z + (randFloat() - 0.5f) * 1.25f,
+                (randFloat() - 0.5f) * 2.6f,
+                0.8f + randFloat() * 2.2f,
+                (randFloat() - 0.5f) * 2.2f,
+                0.10f + randFloat() * 0.12f,
+                0.07f + randFloat() * 0.10f,
+                0.10f + randFloat() * 0.14f,
+                (randFloat() - 0.5f) * 340.0f,
+                (randFloat() - 0.5f) * 280.0f,
+                (randFloat() - 0.5f) * 340.0f,
+                1.6f + randFloat() * 0.7f,
+                (i % 2 == 0) ? colA : colB, 0
+            );
+        }
+        particles.emitDirectionalSparks(x, y, z, 0.0f, 1.8f, 0.0f, 14, colB, static_cast<int>(0xCC9A8B78u), 4.2f, 1.15f);
+    }
+
     void emitBuildingCollapse(
         float x, float y, float z,
         float vx, float vy, float vz,
         int colA, int colB,
         NativeParticleSystem& particles
     ) {
-        // Heavy concrete masonry slabs & steel fragments crashing across the avenue!
-        for (int i = 0; i < 20; ++i) {
+        // Heavy concrete masonry slabs, glass & steel fragments crashing across the avenue!
+        for (int i = 0; i < 26; ++i) {
             float ang = randFloat() * 6.28318f;
-            float spd = 1.6f + randFloat() * 4.8f;
-            int col = (i % 3 == 0) ? colB : ((i % 3 == 1) ? colA : static_cast<int>(0xFF475569u));
+            float spd = 1.8f + randFloat() * 5.2f;
+            int col = (i % 4 == 0) ? static_cast<int>(0xFF93C5FDu)
+                    : (i % 3 == 0) ? colB
+                    : (i % 3 == 1) ? colA
+                                   : static_cast<int>(0xFF475569u);
             spawnChunk(
-                x + (randFloat() - 0.5f) * 1.15f,
-                y + randFloat() * 1.35f,
-                z + (randFloat() - 0.5f) * 1.65f,
+                x + (randFloat() - 0.5f) * 1.45f,
+                y + randFloat() * 1.45f,
+                z + (randFloat() - 0.5f) * 1.85f,
                 vx * 0.45f + std::cos(ang) * spd,
-                2.6f + randFloat() * 5.2f,
+                2.8f + randFloat() * 5.6f,
                 vz * 0.40f + std::sin(ang) * spd,
-                0.14f + randFloat() * 0.24f,
+                0.15f + randFloat() * 0.25f,
                 0.09f + randFloat() * 0.16f,
                 0.16f + randFloat() * 0.26f,
-                (randFloat() - 0.5f) * 420.0f,
-                (randFloat() - 0.5f) * 380.0f,
-                (randFloat() - 0.5f) * 420.0f,
-                2.4f + randFloat() * 1.2f,
-                col, 0
+                (randFloat() - 0.5f) * 440.0f,
+                (randFloat() - 0.5f) * 390.0f,
+                (randFloat() - 0.5f) * 440.0f,
+                2.5f + randFloat() * 1.3f,
+                col, (i % 4 == 0) ? 4 : 0
             );
         }
         // Billowing seismic dust & gravel plume!
-        particles.emitDirectionalSparks(x, y + 0.35f, z, vx * 0.35f, 3.8f, vz * 0.3f, 34, colB, static_cast<int>(0xCC9A8B78u), 7.5f, 1.35f);
+        particles.emitDirectionalSparks(x, y + 0.35f, z, vx * 0.35f, 4.2f, vz * 0.3f, 42, colB, static_cast<int>(0xCC9A8B78u), 8.2f, 1.45f);
     }
 
     void update(float dt, float forwardSpeed, NativeParticleSystem& particles) {

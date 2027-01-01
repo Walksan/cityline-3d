@@ -30,9 +30,9 @@ class City3DRenderer(
 
     private val headerBuf = FloatArray(56)
     private val paletteBuf = IntArray(26)
-    private val buildingsBuf = FloatArray(64 * 12)
+    private val buildingsBuf = FloatArray(64 * 14)
     private val propsBuf = FloatArray(64 * 3)
-    private val obstaclesBuf = FloatArray(48 * 13)
+    private val obstaclesBuf = FloatArray(48 * 14)
     private val coinsBuf = FloatArray(96 * 5)
     private val powerUpsBuf = FloatArray(16 * 5)
     private val rampsBuf = FloatArray(12 * 5)
@@ -260,7 +260,7 @@ class City3DRenderer(
         var bCount = 0
         for (b in engine.buildings) {
             if (bCount >= 64) break
-            val off = bCount * 12
+            val off = bCount * 14
             buildingsBuf[off] = b.x
             buildingsBuf[off + 1] = b.z
             buildingsBuf[off + 2] = b.width
@@ -273,6 +273,8 @@ class City3DRenderer(
             buildingsBuf[off + 9] = b.collapseAngle
             buildingsBuf[off + 10] = b.collapsePitch
             buildingsBuf[off + 11] = b.collapseSink
+            buildingsBuf[off + 12] = b.collapseMode.toFloat()
+            buildingsBuf[off + 13] = b.collapseShakeX
             bCount++
         }
 
@@ -289,7 +291,7 @@ class City3DRenderer(
         var oCount = 0
         for (o in engine.obstacles) {
             if ((o.shattered && !o.isPhysicsActive) || oCount >= 48) continue
-            val off = oCount * 13
+            val off = oCount * 14
             obstaclesBuf[off] = o.kind.ordinal.toFloat()
             obstaclesBuf[off + 1] = o.x
             obstaclesBuf[off + 2] = o.z
@@ -301,12 +303,14 @@ class City3DRenderer(
             obstaclesBuf[off + 8] = when (o.kind) {
                 ObstacleKind.WRECKING_BALL -> o.baseX
                 ObstacleKind.STEAM_VENT, ObstacleKind.RAIL_CROSSING -> o.activeState
+                ObstacleKind.COLLAPSED_RUBBLE -> if (o.activeState >= 0.5f) o.collapseProgress else -1f
                 else -> 0f
             }
             obstaclesBuf[off + 9] = o.py
             obstaclesBuf[off + 10] = o.rotX
             obstaclesBuf[off + 11] = o.rotY
             obstaclesBuf[off + 12] = o.rotZ
+            obstaclesBuf[off + 13] = if (o.kind == ObstacleKind.COLLAPSED_RUBBLE) o.collapseFromSide else 0f
             oCount++
         }
 

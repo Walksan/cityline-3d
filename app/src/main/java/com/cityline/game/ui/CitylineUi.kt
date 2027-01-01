@@ -727,7 +727,7 @@ private fun InGameHud(
                 if (text.isNotEmpty()) {
                     val calloutBg = when (cKind) {
                         CalloutKind.RAMP_LAUNCH -> SkyShield
-                        CalloutKind.BOSS_ESCAPED, CalloutKind.ZONE_ENTERED -> EmeraldOk
+                        CalloutKind.BOSS_ESCAPED, CalloutKind.ZONE_ENTERED, CalloutKind.RUBBLE_VAULT -> EmeraldOk
                         CalloutKind.EVENT_STARTED -> when (hud.calloutValue) {
                             RandomEventType.DRONE_PURSUIT.name, RandomEventType.EARTHQUAKE.name -> CoralAction
                             RandomEventType.FLASH_FLOOD.name -> Color(0xFF0284C7)
@@ -736,7 +736,7 @@ private fun InGameHud(
                         else -> SignalAmber
                     }
                     val calloutFg = when (cKind) {
-                        CalloutKind.RAMP_LAUNCH, CalloutKind.BOSS_ESCAPED, CalloutKind.ZONE_ENTERED -> Color.White
+                        CalloutKind.RAMP_LAUNCH, CalloutKind.BOSS_ESCAPED, CalloutKind.ZONE_ENTERED, CalloutKind.RUBBLE_VAULT -> Color.White
                         CalloutKind.EVENT_STARTED -> when (hud.calloutValue) {
                             RandomEventType.DRONE_PURSUIT.name,
                             RandomEventType.EARTHQUAKE.name,

@@ -58,9 +58,12 @@ class SoundEngine {
                     GameEvent.REVIVE_USED -> playSweep(340f, 880f, 240, 0.22f)
                     GameEvent.OBSTACLE_SMASH -> playSweep(190f, 72f, 155, 0.25f)
                     GameEvent.CRASH_BOUNCE -> playTone(112f, 95, 0.23f)
-                    GameEvent.DISASTER_EARTHQUAKE -> playSweep(92f, 44f, 420, 0.28f)
-                    GameEvent.BUILDING_COLLAPSE -> playSweep(145f, 52f, 260, 0.26f)
-                    GameEvent.DISASTER_FLOOD -> playSweep(220f, 480f, 340, 0.22f)
+                    GameEvent.DISASTER_EARTHQUAKE -> playNoiseBurst(500, 0.09f, 0.04f, 46f, 0.30f)
+                    GameEvent.BUILDING_CRACK -> playNoiseBurst(135, 0.46f, 0.12f, 155f, 0.22f)
+                    GameEvent.BUILDING_COLLAPSE -> playNoiseBurst(380, 0.28f, 0.05f, 56f, 0.30f)
+                    GameEvent.DISASTER_FLOOD -> playNoiseBurst(440, 0.14f, 0.34f, 92f, 0.25f)
+                    GameEvent.WATER_SPLASH -> playNoiseBurst(210, 0.40f, 0.08f, 110f, 0.24f)
+                    GameEvent.RUBBLE_VAULT -> playChord(floatArrayOf(659.25f, 987.77f, 1318.51f), 170, 0.22f)
                     GameEvent.PUZZLE_FAIL, GameEvent.SHIELD_BREAK, GameEvent.CRASH_OFFER_REVIVE -> {
                         coinStreak = 0
                         playSweep(240f, 95f, 220, 0.24f)
@@ -112,6 +115,38 @@ class SoundEngine {
             val env = (1f - frac) * (1f - exp(-frac * 28.0).toFloat())
             pcm[i] = (sin(phase).toFloat() * env * volume * Short.MAX_VALUE)
                 .toInt().coerceIn(-32767, 32767).toShort()
+        }
+        writePcm(pcm)
+    }
+
+    private fun playNoiseBurst(
+        durationMs: Int,
+        startCutoff: Float,
+        endCutoff: Float,
+        rumbleFreq: Float,
+        volume: Float
+    ) {
+        val count = (sampleRate * durationMs) / 1000
+        val pcm = ShortArray(count)
+        var seed = 0x13579BDF
+        var lp = 0f
+        var phase = 0.0
+        for (i in 0 until count) {
+            val frac = i.toFloat() / count
+            val t = i.toFloat() / sampleRate
+            seed = seed * 1664525 + 1013904223
+            val noise = ((seed ushr 16) and 0xFFFF) / 32768f - 1f
+            val alpha = (startCutoff + (endCutoff - startCutoff) * frac).coerceIn(0.02f, 0.85f)
+            lp += alpha * (noise - lp)
+            val sub = if (rumbleFreq > 0f) {
+                phase += 2.0 * PI * rumbleFreq / sampleRate
+                sin(phase).toFloat() * 0.42f * (1f - frac * 0.55f)
+            } else {
+                0f
+            }
+            val env = (1f - exp(-t * 140.0).toFloat()) * exp(-frac * 3.1).toFloat()
+            val sample = (lp * 0.85f + sub) * env * volume
+            pcm[i] = (sample * Short.MAX_VALUE).toInt().coerceIn(-32767, 32767).toShort()
         }
         writePcm(pcm)
     }

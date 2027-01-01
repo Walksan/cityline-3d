@@ -138,7 +138,13 @@ data class Obstacle(
     var wy: Float = 0f,
     var wz: Float = 0f,
     var physicsLife: Float = 0f,
-    var bounceCount: Int = 0
+    var bounceCount: Int = 0,
+    var vaultedCounted: Boolean = false,
+    var collapseFromSide: Float = 0f,
+    var collapseProgress: Float = 1f,
+    var collapseFallVel: Float = 0f,
+    var collapseBounceAmp: Float = 0f,
+    var impactEmitted: Boolean = false
 )
 
 enum class ImpactBurstKind {
@@ -146,7 +152,9 @@ enum class ImpactBurstKind {
     OBSTACLE_SMASH,
     GROUND_BOUNCE,
     STEAM_BLAST,
-    BUILDING_COLLAPSE
+    BUILDING_COLLAPSE,
+    WATER_SPLASH,
+    BUILDING_CRACK
 }
 
 data class PhysicsImpactEvent(
@@ -233,7 +241,13 @@ data class StreetBuilding(
     var collapseVel: Float = 0f,
     var collapseDir: Float = 0f,
     var collapseTriggered: Boolean = false,
-    var impactEmitted: Boolean = false
+    var impactEmitted: Boolean = false,
+    var collapsePhase: Int = 0,
+    var collapseMode: Int = 0,
+    var collapseTimer: Float = 0f,
+    var collapseBounce: Float = 0f,
+    var collapseShakeX: Float = 0f,
+    var linkedObstacleId: Long = 0L
 )
 
 data class StreetProp(
@@ -285,7 +299,8 @@ enum class CalloutKind {
     RAMP_LAUNCH,
     SKY_RING_COMBO,
     BOSS_ESCAPED,
-    ZONE_ENTERED
+    ZONE_ENTERED,
+    RUBBLE_VAULT
 }
 
 data class WorldCallout(
@@ -405,6 +420,9 @@ enum class GameEvent {
     DISASTER_EARTHQUAKE,
     BUILDING_COLLAPSE,
     DISASTER_FLOOD,
+    WATER_SPLASH,
+    BUILDING_CRACK,
+    RUBBLE_VAULT,
     CRASH_OFFER_REVIVE,
     GAME_OVER
 }

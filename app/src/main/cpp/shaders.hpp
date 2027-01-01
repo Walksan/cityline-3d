@@ -424,32 +424,29 @@ void main() {
             }
         }
 
-        // FLASH FLOOD DISASTER: Rising rushing photorealistic floodwater sweeping across avenue & sidewalks!
+        // FLASH FLOOD DISASTER: Deeply soaked asphalt beneath the 3D displaced floodSurface + far horizon water blend!
         if (!isOpenWater && uFloodLevel > 0.01 && localZone != 2) {
-            vec3 flCol, flN, flEm;
-            float flRough, flMetal, flAo;
-            float curbEdge = abs(ax - 1.08);
-            shadeRealisticWater(vWorldPos, wz, V, L, curbEdge, 0.48, 1.0, flCol, flN, flRough, flMetal, flAo, flEm);
+            float farBlend = clamp(max(smoothstep(4.2, 6.2, ax), smoothstep(-38.0, -52.0, vWorldPos.z)), 0.0, 1.0);
+            // Under the 3D floodSurface, soak & darken the roadbed for authentic submerged depth refraction
+            float soak = uFloodLevel * (1.0 - farBlend);
+            baseColor = mix(baseColor, baseColor * vec3(0.42, 0.56, 0.64), soak * 0.85);
+            roughness = mix(roughness, 0.08, soak);
+            metallic = mix(metallic, 0.25, soak * 0.65);
 
-            // Roadway floods deepest (88%), elevated sidewalks slightly shallower (72%) so curbs break foam!
-            float depthMask = (ax < 1.05) ? 0.88 : ((ax < 1.18) ? 0.62 : 0.78);
-            float floodBlend = clamp(uFloodLevel * depthMask, 0.0, 0.90);
-
-            // Dynamic frothy V-shaped hover-craft wake parting the floodwater behind the craft!
-            float behind = vWorldPos.z - uPlayerPos.z;
-            if (behind > -0.25 && behind < 6.5 && uPlayerPos.y < 0.55) {
-                float wakeSpread = 0.18 + max(behind, 0.0) * 0.24;
-                float lat = abs(vWorldPos.x - uPlayerPos.x);
-                float wakeArm = smoothstep(0.16, 0.0, abs(lat - wakeSpread)) * smoothstep(6.5, 0.0, behind) * smoothstep(0.55, 0.05, uPlayerPos.y);
-                flCol = mix(flCol, vec3(0.92, 0.97, 1.0), wakeArm * uFloodLevel * 0.82);
+            if (farBlend > 0.01) {
+                vec3 flCol, flN, flEm;
+                float flRough, flMetal, flAo;
+                float curbEdge = abs(ax - 1.08);
+                shadeRealisticWater(vWorldPos, wz, V, L, curbEdge, 0.48, 1.0, flCol, flN, flRough, flMetal, flAo, flEm);
+                float depthMask = (ax < 1.05) ? 0.88 : ((ax < 1.18) ? 0.62 : 0.78);
+                float floodBlend = clamp(uFloodLevel * depthMask * farBlend, 0.0, 0.90);
+                baseColor = mix(baseColor, flCol, floodBlend);
+                N = normalize(mix(N, flN, floodBlend));
+                roughness = mix(roughness, flRough, floodBlend);
+                metallic = mix(metallic, flMetal, floodBlend);
+                ao = mix(ao, flAo, floodBlend);
+                emissive += flEm * floodBlend;
             }
-
-            baseColor = mix(baseColor, flCol, floodBlend);
-            N = normalize(mix(N, flN, floodBlend));
-            roughness = mix(roughness, flRough, floodBlend);
-            metallic = mix(metallic, flMetal, floodBlend);
-            ao = mix(ao, flAo, floodBlend);
-            emissive += flEm * floodBlend;
         }
 
         // Crisp metallic expansion-joint / threshold strip right at a zone transition seam!
@@ -640,6 +637,251 @@ void main() {
     mapped = mix(mapped, uFlashColor.rgb, uFlashColor.a * 0.55);
 
     fragColor = vec4(mapped, 1.0);
+}
+)";
+
+constexpr const char* kFloodVert = R"(#version 300 es
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec3 aNormal;
+layout(location = 2) in vec3 aColor;
+layout(location = 3) in vec2 aUv;
+
+uniform mat4 uVp;
+uniform float uTime;
+uniform float uRoadScroll;
+uniform float uFloodLevel;
+uniform float uRain;
+uniform vec3 uPlayerPos;
+uniform float uPlayerSliding;
+uniform vec4 uWakeTrail[12];    // xy = (x, glZ), z = intensity, w = halfW
+uniform vec4 uSplashRings[4];   // xy = (x, glZ), z = age, w = strength
+uniform int uZoneCurrent;
+uniform int uZoneNext;
+uniform float uZoneSplitZ;
+
+out vec3 vWorldPos;
+out vec3 vWaterNormal;
+out float vFoam;
+out float vWake;
+out float vEdgeFade;
+
+float evalFloodHeight(vec2 xz, out float outFoam, out float outWake) {
+    float wz = -xz.y + uRoadScroll;
+    float ax = abs(xz.x);
+
+    // Multi-directional rolling flood swells rushing down the avenue
+    float s1 = sin(xz.x * 1.45 + wz * 0.65 + uTime * 3.4) * 0.030;
+    float s2 = cos(xz.x * 2.65 - wz * 0.92 + uTime * 4.1) * 0.018;
+    float s3 = sin((xz.x - wz * 0.45) * 3.8 + uTime * 5.2) * 0.010;
+    float h = (0.095 + s1 + s2 + s3) * uFloodLevel;
+
+    // Slight step-down near curbs with turbulent churning foam band
+    float curbDist = abs(ax - 1.08);
+    float curbFoam = smoothstep(0.26, 0.0, curbDist) * (0.55 + 0.45 * abs(sin(wz * 1.6 - uTime * 4.8)));
+    h += smoothstep(0.28, 0.0, curbDist) * 0.022 * uFloodLevel;
+
+    float foam = curbFoam * 0.72;
+    float wake = 0.0;
+
+    // Live Hover-Craft Repulsor Pressure Crater + Raised Bow Wave + Concentric Ripples
+    float altFade = smoothstep(1.15, 0.05, uPlayerPos.y);
+    if (altFade > 0.01) {
+        vec2 dp = xz - uPlayerPos.xz;
+        float rSq = dot(dp, dp);
+        float rP = sqrt(rSq + 0.0001);
+        float skimMul = 1.0 + uPlayerSliding * 0.62;
+
+        // Repulsor air-cushion blasts a real concave depression directly under the hull
+        float crater = exp(-rSq * 4.8) * (-0.115) * skimMul * altFade;
+        // Raised horseshoe bow wave pushed ahead of the nose
+        float bowZ = dp.y + 0.42;
+        float bowRing = exp(-(rP - 0.56) * (rP - 0.56) * 14.0) * smoothstep(0.35, -0.35, dp.y);
+        float bow = bowRing * 0.088 * skimMul * altFade;
+        // High-frequency live concentric repulsor pressure ripples
+        float repRip = sin(rP * 19.0 - uTime * 18.0) * exp(-rP * 1.65) * 0.022 * skimMul * altFade;
+
+        h += (crater + bow + repRip) * uFloodLevel;
+        foam += (bowRing * 0.92 + exp(-bowZ * bowZ * 8.0 - dp.x * dp.x * 5.0) * 0.52) * skimMul * altFade;
+        wake += exp(-rSq * 2.2) * altFade;
+    }
+
+    // 12-Point Curved Kelvin V-Wake Channel & Raised Flanking Wave Ridges (bends with steering!)
+    for (int i = 0; i < 12; ++i) {
+        vec4 wp = uWakeTrail[i];
+        if (wp.z <= 0.02) continue;
+        float dz = xz.y - wp.y;
+        if (abs(dz) > 2.2) continue;
+        float zWt = exp(-dz * dz * 1.15);
+        float lat = abs(xz.x - wp.x);
+        float hw = max(wp.w, 0.14);
+
+        // Depressed turbulent centerline trough
+        float trough = exp(-(lat * lat) / max(hw * hw * 0.45, 0.02)) * (-0.058);
+        // Raised flanking V-wave crests fanning outward behind the craft
+        float dCrest = lat - hw;
+        float crest = exp(-(dCrest * dCrest) * 14.0) * 0.095;
+
+        float contrib = (trough + crest) * wp.z * zWt;
+        h += contrib * uFloodLevel;
+        foam += exp(-(dCrest * dCrest) * 20.0) * wp.z * zWt * 0.85;
+        wake += exp(-(lat * lat) / max(hw * hw * 1.6, 0.04)) * wp.z * zWt * 0.45;
+    }
+
+    // 4-Slot Expanding 3D Circular Shockwave Rings (jump takeoff, water landing, skim slam, obstacle splash!)
+    for (int k = 0; k < 4; ++k) {
+        vec4 sr = uSplashRings[k];
+        if (sr.w <= 0.02) continue;
+        float age = sr.z;
+        if (age < 0.0 || age > 1.85) continue;
+        float d = length(xz - sr.xy);
+        float rad = 0.25 + age * 3.8;
+        float dr = d - rad;
+        float ringEnv = exp(-dr * dr * 5.2) * exp(-age * 1.85) * sr.w;
+        h += cos(dr * 11.5) * ringEnv * 0.125 * uFloodLevel;
+        foam += ringEnv * 1.15;
+    }
+
+    // Slight dampening near grid outer edges to stay flush with far plane water
+    float edgeDistX = smoothstep(6.5, 4.4, ax);
+    float edgeDistZ = smoothstep(-54.0, -38.0, xz.y);
+    h = max(h * edgeDistX * edgeDistZ, 0.015 * uFloodLevel);
+
+    outFoam = clamp(foam, 0.0, 1.0);
+    outWake = clamp(wake, 0.0, 1.0);
+    return h;
+}
+
+void main() {
+    float fC, wC, fTmp, wTmp;
+    vec2 xz = aPos.xz;
+    float hC = evalFloodHeight(xz, fC, wC);
+    float eps = 0.10;
+    float hX = evalFloodHeight(xz + vec2(eps, 0.0), fTmp, wTmp);
+    float hZ = evalFloodHeight(xz + vec2(0.0, eps), fTmp, wTmp);
+
+    vWaterNormal = normalize(vec3(hC - hX, eps, hC - hZ));
+
+    int localZone = (xz.y < uZoneSplitZ) ? uZoneNext : uZoneCurrent;
+    float tunnelDrop = (localZone == 2) ? -0.35 : 0.0;
+    vec3 displaced = vec3(xz.x, hC + tunnelDrop, xz.y);
+
+    vWorldPos = displaced;
+    vFoam = fC;
+    vWake = wC;
+    vEdgeFade = smoothstep(6.5, 4.6, abs(xz.x)) * smoothstep(-54.0, -40.0, xz.y);
+    gl_Position = uVp * vec4(displaced, 1.0);
+}
+)";
+
+constexpr const char* kFloodFrag = R"(#version 300 es
+precision highp float;
+
+in vec3 vWorldPos;
+in vec3 vWaterNormal;
+in float vFoam;
+in float vWake;
+in float vEdgeFade;
+
+uniform sampler2D uWaterAlbedoTex;
+uniform sampler2D uWaterNormalTex;
+uniform sampler2D uWaterPbrTex;
+uniform vec3 uCamPos;
+uniform vec3 uSunDir;
+uniform vec3 uFogColor;
+uniform float uFogDensity;
+uniform float uRoadScroll;
+uniform float uTime;
+uniform float uRain;
+uniform float uBlackout;
+uniform float uFloodLevel;
+uniform vec3 uPlayerPos;
+uniform vec3 uThrusterColor;
+uniform int uZoneCurrent;
+uniform int uZoneNext;
+uniform float uZoneSplitZ;
+
+out vec4 fragColor;
+
+void main() {
+    int localZone = (vWorldPos.z < uZoneSplitZ) ? uZoneNext : uZoneCurrent;
+    float tunnelFade = (localZone == 2) ? 0.0 : smoothstep(0.0, 1.2, abs(vWorldPos.z - uZoneSplitZ) + (uZoneCurrent == uZoneNext ? 10.0 : 0.0));
+    if (uZoneCurrent != uZoneNext && uZoneNext == 2 && vWorldPos.z < uZoneSplitZ) tunnelFade = 0.0;
+    if (uZoneCurrent != uZoneNext && uZoneCurrent == 2 && vWorldPos.z >= uZoneSplitZ) tunnelFade = 0.0;
+    if (tunnelFade <= 0.01 || vEdgeFade <= 0.01) discard;
+
+    vec3 V = normalize(uCamPos - vWorldPos);
+    vec3 L = normalize(uSunDir);
+    float wz = -vWorldPos.z + uRoadScroll;
+
+    // Dual-scrolling photorealistic micro-ripple PBR layers
+    vec2 wUv1 = vec2(vWorldPos.x * 0.28 + uTime * 0.055, wz * 0.28 - uTime * 0.56);
+    vec2 wUv2 = vec2(vWorldPos.x * 0.48 - uTime * 0.08 + 0.31, wz * 0.48 + uTime * 0.32 + 0.47);
+    vec3 alb1 = texture(uWaterAlbedoTex, wUv1).rgb;
+    vec3 alb2 = texture(uWaterAlbedoTex, wUv2).rgb;
+    vec3 n1 = texture(uWaterNormalTex, wUv1).rgb * 2.0 - 1.0;
+    vec3 n2 = texture(uWaterNormalTex, wUv2).rgb * 2.0 - 1.0;
+    vec3 pbr1 = texture(uWaterPbrTex, wUv1).rgb;
+    vec3 pbr2 = texture(uWaterPbrTex, wUv2).rgb;
+
+    // Storm raindrop surface pitting + live concentric repulsor ripples beneath hover-craft
+    vec2 rainRip = vec2(
+        sin(vWorldPos.x * 13.0 + uTime * 11.0) * cos(wz * 11.5 - uTime * 8.5),
+        cos(vWorldPos.x * 12.0 - uTime * 9.5) * sin(wz * 13.5 + uTime * 7.5)
+    ) * (uRain * 0.14);
+
+    vec2 dp = vWorldPos.xz - uPlayerPos.xz;
+    float rP = sqrt(dot(dp, dp) + 0.0001);
+    float repPulse = cos(rP * 24.0 - uTime * 20.0) * exp(-rP * 1.9) * smoothstep(1.1, 0.05, uPlayerPos.y) * 0.22;
+    vec2 repNormal = (dp / rP) * repPulse;
+
+    // Fuse 3D displaced geometric wave normal with fine PBR texture normals!
+    vec3 microN = vec3((n1.x + n2.x) * 0.48 + rainRip.x + repNormal.x, 0.0, (n1.y + n2.y) * 0.48 + rainRip.y + repNormal.y);
+    vec3 N = normalize(vWaterNormal + microN);
+
+    // Rich marine/stormwater body color + shallow turquoise brightening near wakes & foam
+    vec3 bodyCol = mix(alb1, alb2, 0.46) * vec3(0.76, 0.94, 1.06);
+    bodyCol = mix(bodyCol, vec3(0.16, 0.56, 0.68), clamp(vWake * 0.55 + vFoam * 0.35, 0.0, 0.65));
+    bodyCol = mix(bodyCol, bodyCol * 0.34, uBlackout);
+
+    // Physical Schlick Fresnel sky reflection
+    float NdotV = max(dot(N, V), 0.0);
+    float fresnel = 0.04 + 0.96 * pow(max(1.0 - NdotV, 0.0001), 4.2);
+    vec3 skyRefl = mix(uFogColor * 1.24 + vec3(0.06, 0.11, 0.18), vec3(0.07, 0.14, 0.26), uBlackout);
+    skyRefl = mix(skyRefl, vec3(0.32, 0.42, 0.52), uRain * 0.45);
+    vec3 col = mix(bodyCol, skyRefl, clamp(fresnel * 0.84, 0.10, 0.88));
+
+    // Churning white seafoam on displaced bow waves, curved Kelvin V-wake crests, splash rings & curbs
+    float texFoam = clamp((pbr1.g + pbr2.g) * 0.95 + max(0.0, (n1.x + n2.y) * 0.42), 0.0, 1.0);
+    float totalFoam = clamp(vFoam * (0.68 + 0.55 * texFoam) + smoothstep(0.50, 0.88, texFoam) * 0.42, 0.0, 0.96);
+    vec3 foamCol = mix(vec3(0.92, 0.97, 1.0), vec3(0.42, 0.52, 0.64), uBlackout);
+    col = mix(col, foamCol, totalFoam);
+
+    // Crisp sun glint + dancing Hover-Craft thruster light refracting inside the 3D ripples!
+    vec3 H = normalize(L + V);
+    float sunGlint = pow(max(dot(N, H), 0.0001), 150.0) * (1.0 - totalFoam * 0.75) * mix(1.35, 0.34, max(uRain * 0.55, uBlackout));
+    vec3 emissive = mix(vec3(1.0, 0.95, 0.82), vec3(0.70, 0.84, 1.0), uBlackout) * sunGlint * 0.95;
+
+    float repGlow = exp(-rP * rP * 1.4) * smoothstep(1.3, 0.0, uPlayerPos.y);
+    emissive += uThrusterColor * repGlow * (0.55 + 0.45 * max(dot(N, vec3(0.0, 1.0, 0.0)), 0.0)) * 1.15;
+
+    // Twin headlight shimmer racing ahead across displaced flood waves
+    float ahead = -(vWorldPos.z - uPlayerPos.z);
+    if (ahead > 0.1 && ahead < 16.0) {
+        float spread = 0.28 + ahead * 0.11;
+        float cone = smoothstep(spread, 0.0, abs(vWorldPos.x - uPlayerPos.x)) * smoothstep(16.0, 0.5, ahead);
+        emissive += vec3(0.92, 0.97, 1.0) * cone * (0.35 + 0.65 * max(N.z, 0.0)) * 0.62;
+    }
+
+    float NdotL = max(dot(N, L), 0.0);
+    vec3 lit = col * (0.48 + 0.62 * NdotL) + emissive;
+
+    float camDist = length(uCamPos - vWorldPos);
+    float fogFactor = 1.0 - exp(-pow(max(camDist * uFogDensity, 0.0001), 1.55));
+    vec3 effectiveFog = mix(uFogColor, vec3(0.06, 0.09, 0.16), max(uBlackout * 0.86, uRain * 0.46));
+    vec3 finalRgb = mix(lit, effectiveFog, clamp(fogFactor, 0.0, 0.94));
+
+    float alpha = clamp(uFloodLevel * mix(0.72, 0.96, max(fresnel, totalFoam)) * vEdgeFade * tunnelFade, 0.0, 0.96);
+    fragColor = vec4(finalRgb, alpha);
 }
 )";
 

@@ -306,7 +306,8 @@ object GameStrings {
             CalloutKind.RAMP_LAUNCH to "RAMPA FIRLATIŞI!",
             CalloutKind.SKY_RING_COMBO to "HAVA HALKASI",
             CalloutKind.BOSS_ESCAPED to "AVCI DRON ATLATILDI!",
-            CalloutKind.ZONE_ENTERED to "BÖLGE"
+            CalloutKind.ZONE_ENTERED to "BÖLGE",
+            CalloutKind.RUBBLE_VAULT to "ENKAZ ATLANDI!"
         )
     )
 
@@ -493,7 +494,8 @@ object GameStrings {
             CalloutKind.RAMP_LAUNCH to "RAMP LAUNCH!",
             CalloutKind.SKY_RING_COMBO to "SKY RING",
             CalloutKind.BOSS_ESCAPED to "PURSUIT EVADED!",
-            CalloutKind.ZONE_ENTERED to "DISTRICT"
+            CalloutKind.ZONE_ENTERED to "DISTRICT",
+            CalloutKind.RUBBLE_VAULT to "RUBBLE VAULT!"
         )
     )
 
@@ -680,7 +682,8 @@ object GameStrings {
             CalloutKind.RAMP_LAUNCH to "RAMPEN-START!",
             CalloutKind.SKY_RING_COMBO to "LUFTRING",
             CalloutKind.BOSS_ESCAPED to "DROHNE ABGEHÄNGT!",
-            CalloutKind.ZONE_ENTERED to "BEZIRK"
+            CalloutKind.ZONE_ENTERED to "BEZIRK",
+            CalloutKind.RUBBLE_VAULT to "TRÜMMER-SPRUNG!"
         )
     )
 
@@ -867,7 +870,8 @@ object GameStrings {
             CalloutKind.RAMP_LAUNCH to "¡DESPEGUE EN RAMPA!",
             CalloutKind.SKY_RING_COMBO to "ANILLO AÉREO",
             CalloutKind.BOSS_ESCAPED to "¡DRON EVADIDO!",
-            CalloutKind.ZONE_ENTERED to "ZONA"
+            CalloutKind.ZONE_ENTERED to "ZONA",
+            CalloutKind.RUBBLE_VAULT to "¡ESCOMBRO SALTADO!"
         )
     )
 

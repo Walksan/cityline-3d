@@ -369,34 +369,101 @@ class CitylineGameTest {
 
     @Test
     fun earthquakeCollapsesBuildingsAndFlashFloodRaisesWater() {
-        // 1. EARTHQUAKE topples buildings, spawns COLLAPSED_RUBBLE, and emits masonry collapse impacts
+        val pz = PerspectiveProjector.PLAYER_Z
+
+        // 1. EARTHQUAKE cracks and topples buildings, spawns jumpable COLLAPSED_RUBBLE, and emits collapse impacts
         val quakeEngine = GameEngine(Random(77))
+        val quakeEvents = mutableListOf<com.cityline.game.model.GameEvent>()
+        quakeEngine.onEvent = { quakeEvents.add(it) }
         quakeEngine.startNewRun(CityId.ISTANBUL)
         quakeEngine.startRandomEvent(RandomEventType.EARTHQUAKE)
 
         var sawCollapsingBuilding = false
         var sawRubbleObstacle = false
+        var sawSettledRubble = false
         var sawCollapseImpact = false
-        repeat(240) {
+        var sawCrackImpact = false
+        repeat(280) {
             quakeEngine.update(0.02f)
             quakeEngine.player.invulnerableTimer = 1.0f // stay alive while observing full disaster
-            if (quakeEngine.buildings.any { it.collapseTriggered && kotlin.math.abs(it.collapseAngle) > 25f }) {
+            if (quakeEngine.buildings.any { it.collapseTriggered && (kotlin.math.abs(it.collapseAngle) > 25f || it.collapseSink > 0.25f) }) {
                 sawCollapsingBuilding = true
             }
-            if (quakeEngine.obstacles.any { it.kind == ObstacleKind.COLLAPSED_RUBBLE }) {
-                sawRubbleObstacle = true
+            for (obs in quakeEngine.obstacles) {
+                if (obs.kind == ObstacleKind.COLLAPSED_RUBBLE) {
+                    sawRubbleObstacle = true
+                    assertTrue("Expected jumpable rubble height <= 0.50f, got ${obs.height}", obs.height <= 0.50f)
+                    assertTrue("Expected full-road rubble halfWidth >= 0.85f, got ${obs.halfWidth}", obs.halfWidth >= 0.85f)
+                    if (obs.impactEmitted && obs.collapseProgress >= 0.90f) {
+                        sawSettledRubble = true
+                    }
+                }
             }
             if (quakeEngine.pendingImpactEvents.any { it.kind == com.cityline.game.model.ImpactBurstKind.BUILDING_COLLAPSE }) {
                 sawCollapseImpact = true
             }
+            if (quakeEngine.pendingImpactEvents.any { it.kind == com.cityline.game.model.ImpactBurstKind.BUILDING_CRACK }) {
+                sawCrackImpact = true
+            }
         }
         assertTrue("Expected earthquakeIntensity to ramp up", quakeEngine.earthquakeIntensity > 0.7f)
         assertTrue("Expected buildings to tilt and collapse during Earthquake", sawCollapsingBuilding)
+        assertTrue("Expected BUILDING_CRACK impact burst on shudder start", sawCrackImpact)
         assertTrue("Expected fallen COLLAPSED_RUBBLE hazard on the road", sawRubbleObstacle)
+        assertTrue("Expected fallen rubble to finish toppling and settle", sawSettledRubble)
         assertTrue("Expected BUILDING_COLLAPSE debris impact burst", sawCollapseImpact)
+        assertTrue("Expected BUILDING_COLLAPSE GameEvent", com.cityline.game.model.GameEvent.BUILDING_COLLAPSE in quakeEvents)
 
-        // 2. FLASH_FLOOD raises floodLevel & rainIntensity and drains after event clears
+        // 1b. Jumping cleanly over settled COLLAPSED_RUBBLE awards RUBBLE_VAULT without crashing
+        val vaultEngine = GameEngine(Random(91))
+        val vaultEvents = mutableListOf<com.cityline.game.model.GameEvent>()
+        vaultEngine.onEvent = { vaultEvents.add(it) }
+        vaultEngine.startNewRun(CityId.ISTANBUL)
+        val rubbleVault = Obstacle(
+            id = 9201L,
+            kind = ObstacleKind.COLLAPSED_RUBBLE,
+            x = 0f,
+            z = pz + 0.1f,
+            halfWidth = 0.94f,
+            height = 0.46f,
+            depth = 2.00f,
+            activeState = 1f,
+            collapseProgress = 1f,
+            impactEmitted = true
+        )
+        vaultEngine.obstacles.add(rubbleVault)
+        vaultEngine.player.y = 0.90f
+        vaultEngine.player.vy = 2.0f
+        val scoreBeforeVault = vaultEngine.score
+        vaultEngine.update(0.016f)
+        assertEquals(GamePhase.PLAYING, vaultEngine.phase)
+        assertTrue("Expected rubble vault to be counted", rubbleVault.vaultedCounted)
+        assertTrue("Expected RUBBLE_VAULT bonus score", vaultEngine.score > scoreBeforeVault)
+        assertTrue("Expected RUBBLE_VAULT GameEvent", com.cityline.game.model.GameEvent.RUBBLE_VAULT in vaultEvents)
+
+        // 1c. Grounded collision with settled COLLAPSED_RUBBLE triggers crash/revive
+        val crashRubbleEngine = GameEngine(Random(97))
+        crashRubbleEngine.startNewRun(CityId.ISTANBUL)
+        val rubbleHit = Obstacle(
+            id = 9202L,
+            kind = ObstacleKind.COLLAPSED_RUBBLE,
+            x = 0f,
+            z = pz + 0.1f,
+            halfWidth = 0.94f,
+            height = 0.46f,
+            depth = 2.00f,
+            activeState = 1f,
+            collapseProgress = 1f,
+            impactEmitted = true
+        )
+        crashRubbleEngine.obstacles.add(rubbleHit)
+        crashRubbleEngine.update(0.016f)
+        assertEquals(GamePhase.REVIVE_OFFER, crashRubbleEngine.phase)
+
+        // 2. FLASH_FLOOD raises floodLevel & rainIntensity and emits WATER_SPLASH on jump, land, and slide
         val floodEngine = GameEngine(Random(83))
+        val floodEvents = mutableListOf<com.cityline.game.model.GameEvent>()
+        floodEngine.onEvent = { floodEvents.add(it) }
         floodEngine.startNewRun(CityId.LONDON)
         floodEngine.startRandomEvent(RandomEventType.FLASH_FLOOD)
         repeat(100) {
@@ -405,6 +472,43 @@ class CitylineGameTest {
         }
         assertTrue("Expected floodLevel to rise during Flash Flood", floodEngine.floodLevel > 0.8f)
         assertTrue("Expected heavy rain during Flash Flood", floodEngine.rainIntensity > 0.8f)
+
+        // Clear earlier events/impacts and test water splash on jump, landing, and grounded slide
+        floodEngine.pendingImpactEvents.clear()
+        floodEvents.clear()
+        floodEngine.triggerJump()
+        assertTrue(
+            "Expected WATER_SPLASH impact on flood jump",
+            floodEngine.pendingImpactEvents.any { it.kind == com.cityline.game.model.ImpactBurstKind.WATER_SPLASH }
+        )
+        assertTrue(
+            "Expected WATER_SPLASH GameEvent on flood jump",
+            com.cityline.game.model.GameEvent.WATER_SPLASH in floodEvents
+        )
+
+        floodEngine.pendingImpactEvents.clear()
+        floodEvents.clear()
+        repeat(60) {
+            floodEngine.player.invulnerableTimer = 1.0f
+            floodEngine.update(0.02f)
+        }
+        assertTrue("Expected player to land back on flood water", floodEngine.player.isGrounded)
+        assertTrue(
+            "Expected WATER_SPLASH impact on flood landing",
+            floodEngine.pendingImpactEvents.any { it.kind == com.cityline.game.model.ImpactBurstKind.WATER_SPLASH }
+        )
+
+        floodEngine.pendingImpactEvents.clear()
+        floodEvents.clear()
+        floodEngine.triggerSlide()
+        assertTrue(
+            "Expected WATER_SPLASH impact on flood Aero-Skim slide",
+            floodEngine.pendingImpactEvents.any { it.kind == com.cityline.game.model.ImpactBurstKind.WATER_SPLASH }
+        )
+        assertTrue(
+            "Expected WATER_SPLASH GameEvent on flood slide",
+            com.cityline.game.model.GameEvent.WATER_SPLASH in floodEvents
+        )
     }
 
     @Test
