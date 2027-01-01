@@ -173,6 +173,9 @@ class MainActivity : ComponentActivity() {
                 GameEvent.BOSS_LOCK_FIRE -> vibrate(22L, 130)
                 GameEvent.OBSTACLE_SMASH -> vibrate(26L, 165)
                 GameEvent.CRASH_BOUNCE -> vibrate(34L, 185)
+                GameEvent.DISASTER_EARTHQUAKE -> vibrate(85L, 215)
+                GameEvent.BUILDING_COLLAPSE -> vibrate(55L, 195)
+                GameEvent.DISASTER_FLOOD -> vibrate(40L, 140)
                 GameEvent.SHIELD_BREAK, GameEvent.PUZZLE_FAIL, GameEvent.CRASH_OFFER_REVIVE -> vibrate(48L, 210)
                 GameEvent.GAME_OVER -> vibrate(75L, 240)
                 else -> Unit

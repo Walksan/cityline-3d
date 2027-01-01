@@ -110,6 +110,7 @@ uniform mat4 uModel;
 
 out vec3 vWorldPos;
 out vec3 vNormal;
+out vec3 vLocalNormal;
 out vec3 vVertColor;
 out vec2 vUv;
 
@@ -117,6 +118,7 @@ void main() {
     vec4 wp = uModel * vec4(aPos, 1.0);
     vWorldPos = wp.xyz;
     vNormal = normalize(mat3(uModel) * aNormal);
+    vLocalNormal = aNormal;
     vVertColor = aColor;
     vUv = aUv;
     gl_Position = uMvp * vec4(aPos, 1.0);
@@ -128,11 +130,12 @@ precision highp float;
 
 in vec3 vWorldPos;
 in vec3 vNormal;
+in vec3 vLocalNormal;
 in vec3 vVertColor;
 in vec2 vUv;
 
 uniform vec4 uTintColor;
-uniform int uMatType; // 0=lit matte, 1=PBR city building, 2=PBR city avenue, 3=emissive, 4=PBR metallic craft/vehicle, 5=metallic untextured coin/shield, 6=PBR corrugated shipping container, 7=PBR matte park foliage/hedge
+uniform int uMatType; // 0=lit matte, 1=PBR city building, 2=PBR city avenue, 3=emissive, 4=PBR metallic craft/vehicle, 5=metallic untextured coin/shield, 6=PBR corrugated shipping container, 7=PBR matte park foliage/hedge, 8=PBR realistic fountain/pool water
 uniform int uUseTextures;
 uniform sampler2D uAlbedoTex;
 uniform sampler2D uNormalTex;
@@ -143,6 +146,9 @@ uniform sampler2D uSidePbrTex;
 uniform sampler2D uGrassAlbedoTex;
 uniform sampler2D uGrassNormalTex;
 uniform sampler2D uGrassPbrTex;
+uniform sampler2D uWaterAlbedoTex;
+uniform sampler2D uWaterNormalTex;
+uniform sampler2D uWaterPbrTex;  // R=Roughness, G=Seafoam, B=Wave Trough AO
 
 uniform vec3 uCamPos;
 uniform vec3 uSunDir;
@@ -151,6 +157,8 @@ uniform float uFogDensity;
 uniform float uRoadScroll;
 uniform float uRain;
 uniform float uBlackout;
+uniform float uFloodLevel;
+uniform float uEarthquake;
 uniform vec3 uPlayerPos;
 uniform vec3 uThrusterColor;
 uniform vec3 uWindowLitColor;
@@ -184,6 +192,68 @@ vec3 perturbNormal(vec3 N, vec3 pos, vec2 uv, vec3 mapN, float strength) {
     return normalize(TBN * normalize(tn));
 }
 
+// Photorealistic Dual-Scrolling Ocean / River / Harbor / Flood Water PBR Shading
+void shadeRealisticWater(
+    vec3 worldPos, float wz, vec3 V, vec3 L,
+    float edgeDist, float flowSpeed, float isFlood,
+    out vec3 outCol, out vec3 outN, out float outRough, out float outMetal, out float outAo, out vec3 outEmissive
+) {
+    vec2 wUv1 = vec2(worldPos.x * 0.22 + uTime * 0.045, wz * 0.22 - uTime * flowSpeed);
+    vec2 wUv2 = vec2(worldPos.x * 0.39 - uTime * 0.062 + 0.31, wz * 0.39 + uTime * (flowSpeed * 0.62) + 0.47);
+    vec3 alb1 = texture(uWaterAlbedoTex, wUv1).rgb;
+    vec3 alb2 = texture(uWaterAlbedoTex, wUv2).rgb;
+    vec3 n1 = texture(uWaterNormalTex, wUv1).rgb * 2.0 - 1.0;
+    vec3 n2 = texture(uWaterNormalTex, wUv2).rgb * 2.0 - 1.0;
+    vec3 pbr1 = texture(uWaterPbrTex, wUv1).rgb;
+    vec3 pbr2 = texture(uWaterPbrTex, wUv2).rgb;
+
+    // Combine cross-flowing capillary & ocean swell normals + storm raindrop disturbance
+    float nStr = mix(1.45, 1.95, max(uRain, isFlood));
+    vec2 rainRip = vec2(
+        sin(worldPos.x * 11.0 + uTime * 9.0) * cos(wz * 9.5 - uTime * 7.0),
+        cos(worldPos.x * 10.0 - uTime * 8.0) * sin(wz * 11.5 + uTime * 6.5)
+    ) * (uRain * 0.09);
+    vec3 wN = normalize(vec3(
+        (n1.x + n2.x) * 0.55 * nStr + rainRip.x,
+        1.0,
+        (n1.y + n2.y) * 0.55 * nStr + rainRip.y
+    ));
+
+    // Beer-Lambert shallow-to-deep marine color absorption
+    vec3 deepWater = mix(alb1, alb2, 0.48) * mix(vec3(0.95, 1.12, 1.18), vec3(0.82, 0.96, 1.02), isFlood);
+    vec3 shallowCol = mix(vec3(0.14, 0.56, 0.62), vec3(0.24, 0.48, 0.54), isFlood);
+    float shallowFactor = smoothstep(1.35, 0.0, edgeDist);
+    vec3 waterBody = mix(deepWater, shallowCol, shallowFactor * 0.46);
+    waterBody = mix(waterBody, waterBody * 0.30, uBlackout);
+
+    // Physical Schlick Fresnel sky & horizon reflection
+    float NdotV = max(dot(wN, V), 0.0);
+    float fresnel = 0.04 + 0.96 * pow(max(1.0 - NdotV, 0.0001), 4.2);
+    vec3 skyRefl = mix(uFogColor * 1.18 + vec3(0.04, 0.08, 0.12), vec3(0.06, 0.12, 0.24), uBlackout);
+    skyRefl = mix(skyRefl, vec3(0.26, 0.34, 0.42), uRain * 0.48);
+    outCol = mix(waterBody, skyRefl, clamp(fresnel * 0.78, 0.08, 0.84));
+
+    // Animated organic shoreline foam & rushing flood white-caps
+    float crestFoam = clamp((pbr1.g + pbr2.g) * 0.85 + max(0.0, (n1.x + n2.y) * 0.55), 0.0, 1.0);
+    float waveWash = 0.55 + 0.45 * sin(uTime * 3.1 + wz * 0.85 - edgeDist * 4.5);
+    float shoreFoam = smoothstep(0.68, 0.0, edgeDist) * (0.42 + 0.58 * crestFoam) * waveWash;
+    float whiteCap = smoothstep(0.54, 0.88, crestFoam) * mix(0.32, 0.70, max(uRain, isFlood));
+    float totalFoam = clamp(shoreFoam * 0.88 + whiteCap, 0.0, 0.92);
+    vec3 foamCol = mix(vec3(0.86, 0.93, 0.97), vec3(0.34, 0.42, 0.52), uBlackout);
+    outCol = mix(outCol, foamCol, totalFoam);
+
+    // Sparkling solar/moonlight glint along moving wave crests
+    vec3 H = normalize(L + V);
+    float sunGlint = pow(max(dot(wN, H), 0.0001), 165.0) * (1.0 - totalFoam) * mix(1.35, 0.28, max(uRain * 0.65, uBlackout));
+    vec3 glintCol = mix(vec3(1.0, 0.94, 0.78), vec3(0.65, 0.80, 1.0), uBlackout);
+    outEmissive = glintCol * sunGlint * 0.85;
+
+    outN = wN;
+    outRough = mix(clamp((pbr1.r + pbr2.r) * 0.5, 0.06, 0.22), 0.68, totalFoam);
+    outMetal = mix(0.24, 0.02, totalFoam);
+    outAo = mix(clamp((pbr1.b + pbr2.b) * 0.5, 0.65, 1.0), 1.0, totalFoam);
+}
+
 void main() {
     vec3 N = normalize(vNormal);
     vec3 V = normalize(uCamPos - vWorldPos);
@@ -197,8 +267,8 @@ void main() {
     vec3 emissive = vec3(0.0);
 
     if (uMatType == 1 && uUseTextures > 0) {
-        // Real 1024x1024 Photorealistic City Facade (world-proportional triplanar UVs!)
-        if (N.y < 0.65) {
+        // Real 1024x1024 Photorealistic City Facade (keeps facade intact even while toppling during Earthquake!)
+        if (vLocalNormal.y < 0.65) {
             float uAxis = abs(N.x) > 0.5 ? vWorldPos.z : vWorldPos.x;
             vec2 bUv = vec2(uAxis * 0.28, -vWorldPos.y * 0.24);
             vec3 alb = texture(uAlbedoTex, bUv).rgb;
@@ -218,37 +288,24 @@ void main() {
             roughness = 0.82;
         }
     } else if (uMatType == 2 && uUseTextures > 0) {
-        // Real 1024x1024 Photorealistic Avenue + Seamless 6-District Ground Shader!
+        // Real 1024x1024 Photorealistic Avenue + Seamless 6-District Ground & Realistic Water Shader!
         float ax = abs(vWorldPos.x);
         float wz = -vWorldPos.z + uRoadScroll;
         int localZone = (vWorldPos.z < uZoneSplitZ) ? uZoneNext : uZoneCurrent;
+        bool isOpenWater = false;
 
         if (localZone == 1 && ax > 1.32) {
-            // BRIDGE: Animated shimmering river / sea water beneath & beside the deck
-            float wave1 = sin(vWorldPos.x * 1.9 + uTime * 1.8 + wz * 0.42);
-            float wave2 = cos(vWorldPos.x * 3.1 - uTime * 2.3 + wz * 0.78);
-            float rip = (wave1 + wave2) * 0.5;
-            vec3 deepCol = mix(vec3(0.05, 0.22, 0.34), vec3(0.02, 0.06, 0.12), uBlackout);
-            vec3 crestCol = mix(vec3(0.16, 0.46, 0.58), vec3(0.08, 0.19, 0.28), uBlackout);
-            baseColor = mix(deepCol, crestCol, rip * 0.5 + 0.5);
-            float foam = smoothstep(1.60, 1.32, ax) * (0.45 + 0.55 * abs(wave1));
-            baseColor = mix(baseColor, vec3(0.76, 0.88, 0.94), foam * 0.52);
-            N = normalize(vec3(wave1 * 0.14, 1.0, wave2 * 0.14));
-            roughness = 0.12;
-            metallic = 0.22;
-            vec3 reflSky = mix(uFogColor, vec3(0.10, 0.16, 0.26), uBlackout);
-            baseColor = mix(baseColor, reflSky, 0.30);
+            // BRIDGE: Photorealistic Fresnel flowing river / sea water beneath & beside the deck!
+            isOpenWater = true;
+            vec3 wEm = vec3(0.0);
+            shadeRealisticWater(vWorldPos, wz, V, L, ax - 1.32, 0.15, 0.0, baseColor, N, roughness, metallic, ao, wEm);
+            emissive += wEm;
         } else if (localZone == 3 && ax > 3.90) {
-            // HARBOR: Deep industrial harbor water beyond the concrete pier edge
-            float wave = sin(vWorldPos.x * 1.4 - uTime * 1.5 + wz * 0.35) * 0.5 + 0.5;
-            vec3 waterA = mix(vec3(0.06, 0.19, 0.28), vec3(0.02, 0.05, 0.10), uBlackout);
-            vec3 waterB = mix(vec3(0.14, 0.34, 0.44), vec3(0.06, 0.14, 0.22), uBlackout);
-            baseColor = mix(waterA, waterB, wave);
-            float edgeFoam = smoothstep(4.25, 3.90, ax) * wave;
-            baseColor = mix(baseColor, vec3(0.72, 0.82, 0.86), edgeFoam * 0.45);
-            N = normalize(vec3((wave - 0.5) * 0.18, 1.0, 0.0));
-            roughness = 0.15;
-            metallic = 0.18;
+            // HARBOR: Photorealistic deep port harbor ocean water lapping against concrete pier!
+            isOpenWater = true;
+            vec3 wEm = vec3(0.0);
+            shadeRealisticWater(vWorldPos, wz, V, L, ax - 3.90, 0.095, 0.0, baseColor, N, roughness, metallic, ao, wEm);
+            emissive += wEm;
         } else if (localZone == 4 && ax > 1.72) {
             // PARK: Real 1024x1024 Photorealistic Forest/Park Grass PBR Turf (dual-scale anti-tiling blend!)
             vec2 gUv1 = vec2(vWorldPos.x * 0.42, wz * 0.42);
@@ -367,6 +424,34 @@ void main() {
             }
         }
 
+        // FLASH FLOOD DISASTER: Rising rushing photorealistic floodwater sweeping across avenue & sidewalks!
+        if (!isOpenWater && uFloodLevel > 0.01 && localZone != 2) {
+            vec3 flCol, flN, flEm;
+            float flRough, flMetal, flAo;
+            float curbEdge = abs(ax - 1.08);
+            shadeRealisticWater(vWorldPos, wz, V, L, curbEdge, 0.48, 1.0, flCol, flN, flRough, flMetal, flAo, flEm);
+
+            // Roadway floods deepest (88%), elevated sidewalks slightly shallower (72%) so curbs break foam!
+            float depthMask = (ax < 1.05) ? 0.88 : ((ax < 1.18) ? 0.62 : 0.78);
+            float floodBlend = clamp(uFloodLevel * depthMask, 0.0, 0.90);
+
+            // Dynamic frothy V-shaped hover-craft wake parting the floodwater behind the craft!
+            float behind = vWorldPos.z - uPlayerPos.z;
+            if (behind > -0.25 && behind < 6.5 && uPlayerPos.y < 0.55) {
+                float wakeSpread = 0.18 + max(behind, 0.0) * 0.24;
+                float lat = abs(vWorldPos.x - uPlayerPos.x);
+                float wakeArm = smoothstep(0.16, 0.0, abs(lat - wakeSpread)) * smoothstep(6.5, 0.0, behind) * smoothstep(0.55, 0.05, uPlayerPos.y);
+                flCol = mix(flCol, vec3(0.92, 0.97, 1.0), wakeArm * uFloodLevel * 0.82);
+            }
+
+            baseColor = mix(baseColor, flCol, floodBlend);
+            N = normalize(mix(N, flN, floodBlend));
+            roughness = mix(roughness, flRough, floodBlend);
+            metallic = mix(metallic, flMetal, floodBlend);
+            ao = mix(ao, flAo, floodBlend);
+            emissive += flEm * floodBlend;
+        }
+
         // Crisp metallic expansion-joint / threshold strip right at a zone transition seam!
         if (uZoneCurrent != uZoneNext && abs(vWorldPos.z - uZoneSplitZ) < 0.14 && ax <= 1.35) {
             baseColor = vec3(0.62, 0.68, 0.74);
@@ -442,6 +527,12 @@ void main() {
         roughness = mix(clamp(pbr.r, 0.72, 0.96), 0.34, uRain * 0.55);
         metallic = 0.02;
         ao = clamp(pbr.b, 0.42, 1.0);
+    } else if (uMatType == 8 && uUseTextures > 0) {
+        // Real 1024x1024 Photorealistic Sparkling Park Fountain & Pool Water PBR
+        vec3 wEm = vec3(0.0);
+        shadeRealisticWater(vWorldPos, -vWorldPos.z + uRoadScroll, V, L, 0.25, 0.22, 0.0, baseColor, N, roughness, metallic, ao, wEm);
+        baseColor = mix(baseColor, vec3(0.18, 0.68, 0.82), 0.32);
+        emissive += wEm + vec3(0.12, 0.34, 0.44) * 0.25;
     }
 
     vec3 litColor;
@@ -469,6 +560,7 @@ void main() {
     float camDist = length(uCamPos - vWorldPos);
     float fogFactor = 1.0 - exp(-pow(max(camDist * uFogDensity, 0.0001), 1.55));
     vec3 effectiveFog = mix(uFogColor, vec3(0.06, 0.09, 0.16), max(uBlackout * 0.86, uRain * 0.46));
+    effectiveFog = mix(effectiveFog, vec3(0.64, 0.54, 0.42), uEarthquake * 0.40);
     vec3 finalRgb = mix(litColor, effectiveFog, clamp(fogFactor, 0.0, 0.94));
 
     fragColor = vec4(finalRgb, alpha);

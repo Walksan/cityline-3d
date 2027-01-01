@@ -16,7 +16,7 @@ import javax.microedition.khronos.opengles.GL10
 
 /**
  * Zero-allocation Kotlin-to-C++20 GL renderer adapter.
- * Uploads all 36 1024x1024 PBR textures (Albedo + Normal + Roughness/Emissive/AO)
+ * Uploads all 39 1024x1024 PBR textures (Albedo + Normal + Roughness/Emissive/AO)
  * directly to C++ OpenGL ES 3.0 VRAM on surface creation and streams live frame state
  * to libcityline_native.so at 60-120fps.
  */
@@ -30,7 +30,7 @@ class City3DRenderer(
 
     private val headerBuf = FloatArray(56)
     private val paletteBuf = IntArray(26)
-    private val buildingsBuf = FloatArray(64 * 9)
+    private val buildingsBuf = FloatArray(64 * 12)
     private val propsBuf = FloatArray(64 * 3)
     private val obstaclesBuf = FloatArray(48 * 13)
     private val coinsBuf = FloatArray(96 * 5)
@@ -73,7 +73,8 @@ class City3DRenderer(
             "bldg_dubai",      // 8
             "craft_hull",      // 9
             "container_steel", // 10
-            "park_grass"       // 11
+            "park_grass",      // 11
+            "water_ocean"      // 12
         )
         val suffixes = arrayOf("albedo", "normal", "pbr")
         val opts = BitmapFactory.Options().apply {
@@ -194,7 +195,7 @@ class City3DRenderer(
         headerBuf[19] = engine.blackoutIntensity
         headerBuf[20] = engine.shakeIntensity
         headerBuf[21] = engine.screenFlashAlpha
-        headerBuf[22] = 0f
+        headerBuf[22] = engine.floodLevel
         headerBuf[23] = tGate?.z ?: -10f
         headerBuf[24] = bGate?.z ?: -10f
         headerBuf[25] = if (bGate != null && bGate.opened) bGate.openProgress * 1.4f else 0f
@@ -227,7 +228,7 @@ class City3DRenderer(
         headerBuf[52] = cr.timeScale
         headerBuf[53] = cr.vx
         headerBuf[54] = cr.vz
-        headerBuf[55] = 0f
+        headerBuf[55] = engine.earthquakeIntensity
 
         paletteBuf[0] = pal.skyTop
         paletteBuf[1] = pal.skyMid
@@ -259,7 +260,7 @@ class City3DRenderer(
         var bCount = 0
         for (b in engine.buildings) {
             if (bCount >= 64) break
-            val off = bCount * 9
+            val off = bCount * 12
             buildingsBuf[off] = b.x
             buildingsBuf[off + 1] = b.z
             buildingsBuf[off + 2] = b.width
@@ -269,6 +270,9 @@ class City3DRenderer(
             buildingsBuf[off + 6] = if (b.hasAwning) 1f else 0f
             buildingsBuf[off + 7] = b.zone.ordinal.toFloat()
             buildingsBuf[off + 8] = b.archetype.toFloat()
+            buildingsBuf[off + 9] = b.collapseAngle
+            buildingsBuf[off + 10] = b.collapsePitch
+            buildingsBuf[off + 11] = b.collapseSink
             bCount++
         }
 

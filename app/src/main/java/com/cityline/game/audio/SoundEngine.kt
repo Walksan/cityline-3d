@@ -58,6 +58,9 @@ class SoundEngine {
                     GameEvent.REVIVE_USED -> playSweep(340f, 880f, 240, 0.22f)
                     GameEvent.OBSTACLE_SMASH -> playSweep(190f, 72f, 155, 0.25f)
                     GameEvent.CRASH_BOUNCE -> playTone(112f, 95, 0.23f)
+                    GameEvent.DISASTER_EARTHQUAKE -> playSweep(92f, 44f, 420, 0.28f)
+                    GameEvent.BUILDING_COLLAPSE -> playSweep(145f, 52f, 260, 0.26f)
+                    GameEvent.DISASTER_FLOOD -> playSweep(220f, 480f, 340, 0.22f)
                     GameEvent.PUZZLE_FAIL, GameEvent.SHIELD_BREAK, GameEvent.CRASH_OFFER_REVIVE -> {
                         coinStreak = 0
                         playSweep(240f, 95f, 220, 0.24f)

@@ -14,8 +14,8 @@ android {
         applicationId = "com.alpha_platform.cityline.game"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "2.4.1-pbr-env"
+        versionCode = 8
+        versionName = "2.5.0-disasters-water"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

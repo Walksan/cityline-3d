@@ -143,6 +143,26 @@ public:
         }
     }
 
+    void emitWaterWake(float px, float py, float pz, float floodLevel, int quality) {
+        int n = (quality == 0) ? 1 : ((quality == 1) ? 2 : 4);
+        for (int i = 0; i < n; ++i) {
+            float side = (i % 2 == 0) ? -1.0f : 1.0f;
+            float spreadX = side * (0.85f + randFloat() * 1.45f) * (0.65f + floodLevel * 0.45f);
+            spawn(
+                px + side * (0.14f + randFloat() * 0.12f),
+                py + 0.04f + randFloat() * 0.08f,
+                pz + 0.25f + randFloat() * 0.25f,
+                spreadX,
+                1.35f + randFloat() * 1.85f,
+                3.2f + randFloat() * 2.4f,
+                0.048f + randFloat() * 0.042f,
+                0.28f + randFloat() * 0.24f,
+                (i % 2 == 0) ? static_cast<int>(0xDDEAF8FFu) : static_cast<int>(0xCC7DD3FCu),
+                true
+            );
+        }
+    }
+
     void update(float dt, float forwardSpeed) {
         int count = 0;
         for (auto& p : pool) {
@@ -311,6 +331,38 @@ public:
 
     void emitSteamBlast(float x, float y, float z, int colA, int colB, NativeParticleSystem& particles) {
         particles.emitDirectionalSparks(x, y, z, 0.0f, 8.5f, 0.0f, 34, colA, colB, 4.6f, 1.0f);
+    }
+
+    void emitBuildingCollapse(
+        float x, float y, float z,
+        float vx, float vy, float vz,
+        int colA, int colB,
+        NativeParticleSystem& particles
+    ) {
+        // Heavy concrete masonry slabs & steel fragments crashing across the avenue!
+        for (int i = 0; i < 20; ++i) {
+            float ang = randFloat() * 6.28318f;
+            float spd = 1.6f + randFloat() * 4.8f;
+            int col = (i % 3 == 0) ? colB : ((i % 3 == 1) ? colA : static_cast<int>(0xFF475569u));
+            spawnChunk(
+                x + (randFloat() - 0.5f) * 1.15f,
+                y + randFloat() * 1.35f,
+                z + (randFloat() - 0.5f) * 1.65f,
+                vx * 0.45f + std::cos(ang) * spd,
+                2.6f + randFloat() * 5.2f,
+                vz * 0.40f + std::sin(ang) * spd,
+                0.14f + randFloat() * 0.24f,
+                0.09f + randFloat() * 0.16f,
+                0.16f + randFloat() * 0.26f,
+                (randFloat() - 0.5f) * 420.0f,
+                (randFloat() - 0.5f) * 380.0f,
+                (randFloat() - 0.5f) * 420.0f,
+                2.4f + randFloat() * 1.2f,
+                col, 0
+            );
+        }
+        // Billowing seismic dust & gravel plume!
+        particles.emitDirectionalSparks(x, y + 0.35f, z, vx * 0.35f, 3.8f, vz * 0.3f, 34, colB, static_cast<int>(0xCC9A8B78u), 7.5f, 1.35f);
     }
 
     void update(float dt, float forwardSpeed, NativeParticleSystem& particles) {

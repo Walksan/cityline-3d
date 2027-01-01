@@ -232,7 +232,9 @@ object GameStrings {
             RandomEventType.TAILWIND_SURGE to "RÜZGAR TÜNELİ",
             RandomEventType.ROADWORK_GAUNTLET to "YOL ÇALIŞMASI",
             RandomEventType.CITY_BLACKOUT to "GECE KESİNTİSİ",
-            RandomEventType.DRONE_PURSUIT to "AVCI DRONU TAKİBİ"
+            RandomEventType.DRONE_PURSUIT to "AVCI DRONU TAKİBİ",
+            RandomEventType.EARTHQUAKE to "DEPREM!",
+            RandomEventType.FLASH_FLOOD to "SU BASKINI!"
         ),
         eventBadges = mapOf(
             RandomEventType.RAIN_STORM to "+50% SKOR",
@@ -241,7 +243,9 @@ object GameStrings {
             RandomEventType.TAILWIND_SURGE to "DÜŞÜK YERÇEKİMİ",
             RandomEventType.ROADWORK_GAUNTLET to "KALKAN ÖDÜLLÜ",
             RandomEventType.CITY_BLACKOUT to "2× ALTIN",
-            RandomEventType.DRONE_PURSUIT to "BOSS · +400"
+            RandomEventType.DRONE_PURSUIT to "BOSS · +400",
+            RandomEventType.EARTHQUAKE to "BİNALAR YIKILIYOR",
+            RandomEventType.FLASH_FLOOD to "SEL DALGASI · +75%"
         ),
         achievementNames = mapOf(
             AchievementId.FIRST_FLIGHT to "İlk Kalkış",
@@ -407,7 +411,9 @@ object GameStrings {
             RandomEventType.TAILWIND_SURGE to "TAILWIND TUNNEL",
             RandomEventType.ROADWORK_GAUNTLET to "ROADWORK ZONE",
             RandomEventType.CITY_BLACKOUT to "NIGHT BLACKOUT",
-            RandomEventType.DRONE_PURSUIT to "INTERCEPTOR PURSUIT"
+            RandomEventType.DRONE_PURSUIT to "INTERCEPTOR PURSUIT",
+            RandomEventType.EARTHQUAKE to "EARTHQUAKE!",
+            RandomEventType.FLASH_FLOOD to "FLASH FLOOD!"
         ),
         eventBadges = mapOf(
             RandomEventType.RAIN_STORM to "+50% SCORE",
@@ -416,7 +422,9 @@ object GameStrings {
             RandomEventType.TAILWIND_SURGE to "LOW GRAVITY",
             RandomEventType.ROADWORK_GAUNTLET to "SHIELD REWARD",
             RandomEventType.CITY_BLACKOUT to "2× COINS",
-            RandomEventType.DRONE_PURSUIT to "BOSS · +400"
+            RandomEventType.DRONE_PURSUIT to "BOSS · +400",
+            RandomEventType.EARTHQUAKE to "FALLING BUILDINGS",
+            RandomEventType.FLASH_FLOOD to "SURGE · +75%"
         ),
         achievementNames = mapOf(
             AchievementId.FIRST_FLIGHT to "First Launch",
@@ -582,7 +590,9 @@ object GameStrings {
             RandomEventType.TAILWIND_SURGE to "RÜCKENWIND",
             RandomEventType.ROADWORK_GAUNTLET to "BAUSTELLE",
             RandomEventType.CITY_BLACKOUT to "STROMAUSFALL",
-            RandomEventType.DRONE_PURSUIT to "JÄGER-DROHNE"
+            RandomEventType.DRONE_PURSUIT to "JÄGER-DROHNE",
+            RandomEventType.EARTHQUAKE to "ERDBEBEN!",
+            RandomEventType.FLASH_FLOOD to "STURZFLUT!"
         ),
         eventBadges = mapOf(
             RandomEventType.RAIN_STORM to "+50% PUNKTE",
@@ -591,7 +601,9 @@ object GameStrings {
             RandomEventType.TAILWIND_SURGE to "LEICHTER FLUG",
             RandomEventType.ROADWORK_GAUNTLET to "SCHILD-BONUS",
             RandomEventType.CITY_BLACKOUT to "2× MÜNZEN",
-            RandomEventType.DRONE_PURSUIT to "BOSS · +400"
+            RandomEventType.DRONE_PURSUIT to "BOSS · +400",
+            RandomEventType.EARTHQUAKE to "GEBÄUDE STÜRZEN",
+            RandomEventType.FLASH_FLOOD to "FLUT · +75%"
         ),
         achievementNames = mapOf(
             AchievementId.FIRST_FLIGHT to "Erster Start",
@@ -757,7 +769,9 @@ object GameStrings {
             RandomEventType.TAILWIND_SURGE to "VIENTO A FAVOR",
             RandomEventType.ROADWORK_GAUNTLET to "ZONA DE OBRAS",
             RandomEventType.CITY_BLACKOUT to "APAGÓN NOCTURNO",
-            RandomEventType.DRONE_PURSUIT to "DRON CAZADOR"
+            RandomEventType.DRONE_PURSUIT to "DRON CAZADOR",
+            RandomEventType.EARTHQUAKE to "¡TERREMOTO!",
+            RandomEventType.FLASH_FLOOD to "¡INUNDACIÓN!"
         ),
         eventBadges = mapOf(
             RandomEventType.RAIN_STORM to "+50% PUNTOS",
@@ -766,7 +780,9 @@ object GameStrings {
             RandomEventType.TAILWIND_SURGE to "BAJA GRAVEDAD",
             RandomEventType.ROADWORK_GAUNTLET to "PREMIO ESCUDO",
             RandomEventType.CITY_BLACKOUT to "2× MONEDAS",
-            RandomEventType.DRONE_PURSUIT to "JEFE · +400"
+            RandomEventType.DRONE_PURSUIT to "JEFE · +400",
+            RandomEventType.EARTHQUAKE to "EDIFICIOS CAEN",
+            RandomEventType.FLASH_FLOOD to "OLEADA · +75%"
         ),
         achievementNames = mapOf(
             AchievementId.FIRST_FLIGHT to "Primer Despegue",

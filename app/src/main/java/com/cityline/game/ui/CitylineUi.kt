@@ -711,12 +711,21 @@ private fun InGameHud(
                     val calloutBg = when (cKind) {
                         CalloutKind.RAMP_LAUNCH -> SkyShield
                         CalloutKind.BOSS_ESCAPED, CalloutKind.ZONE_ENTERED -> EmeraldOk
-                        CalloutKind.EVENT_STARTED -> if (hud.calloutValue == RandomEventType.DRONE_PURSUIT.name) CoralAction else SignalAmber
+                        CalloutKind.EVENT_STARTED -> when (hud.calloutValue) {
+                            RandomEventType.DRONE_PURSUIT.name, RandomEventType.EARTHQUAKE.name -> CoralAction
+                            RandomEventType.FLASH_FLOOD.name -> Color(0xFF0284C7)
+                            else -> SignalAmber
+                        }
                         else -> SignalAmber
                     }
                     val calloutFg = when (cKind) {
                         CalloutKind.RAMP_LAUNCH, CalloutKind.BOSS_ESCAPED, CalloutKind.ZONE_ENTERED -> Color.White
-                        CalloutKind.EVENT_STARTED -> if (hud.calloutValue == RandomEventType.DRONE_PURSUIT.name) Color.White else InkNavy
+                        CalloutKind.EVENT_STARTED -> when (hud.calloutValue) {
+                            RandomEventType.DRONE_PURSUIT.name,
+                            RandomEventType.EARTHQUAKE.name,
+                            RandomEventType.FLASH_FLOOD.name -> Color.White
+                            else -> InkNavy
+                        }
                         else -> InkNavy
                     }
                     Box(
@@ -789,13 +798,33 @@ private fun RandomEventBanner(
     modifier: Modifier = Modifier
 ) {
     val isBoss = event.type == RandomEventType.DRONE_PURSUIT
+    val isQuake = event.type == RandomEventType.EARTHQUAKE
+    val isFlood = event.type == RandomEventType.FLASH_FLOOD
+    val bgCol = when {
+        isBoss -> InkNavy
+        isQuake -> Color(0xFF991B1B)
+        isFlood -> Color(0xFF0369A1)
+        else -> CoralAction
+    }
+    val borderCol = when {
+        isBoss -> Color(0xFFFF2A3C)
+        isQuake -> SignalAmber
+        isFlood -> Color(0xFF38BDF8)
+        else -> Color.Transparent
+    }
+    val accentCol = when {
+        isBoss -> Color(0xFFFF2A3C)
+        isQuake -> SignalAmber
+        isFlood -> Color(0xFF38BDF8)
+        else -> SignalAmber
+    }
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
-            .background(if (isBoss) InkNavy else CoralAction)
+            .background(bgCol)
             .border(
-                width = if (isBoss) 2.dp else 0.dp,
-                color = if (isBoss) Color(0xFFFF2A3C) else Color.Transparent,
+                width = if (isBoss || isQuake || isFlood) 2.dp else 0.dp,
+                color = borderCol,
                 shape = RoundedCornerShape(12.dp)
             )
             .padding(horizontal = 14.dp, vertical = 6.dp),
@@ -817,7 +846,7 @@ private fun RandomEventBanner(
             ) {
                 Text(
                     text = copy.eventBadges[event.type].orEmpty(),
-                    color = if (isBoss) Color.White else SignalAmber,
+                    color = if (isBoss) Color.White else accentCol,
                     fontWeight = FontWeight.Black,
                     fontSize = 9.sp
                 )
@@ -825,7 +854,7 @@ private fun RandomEventBanner(
         }
         Spacer(Modifier.height(4.dp))
         Box(Modifier.width(150.dp).height(4.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.3f))) {
-            Box(Modifier.fillMaxWidth(event.fraction).height(4.dp).clip(CircleShape).background(if (isBoss) Color(0xFFFF2A3C) else SignalAmber))
+            Box(Modifier.fillMaxWidth(event.fraction).height(4.dp).clip(CircleShape).background(accentCol))
         }
     }
 }

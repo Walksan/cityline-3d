@@ -33,7 +33,8 @@ enum class ObstacleKind {
     STEAM_VENT,        // Periodic lethal vertical steam jet -> time or avoid
     CONTAINER_STACK,   // Massive 2-lane harbor cargo stack -> steer to open lane
     TRAFFIC_CONES,     // Low highway cone row -> Hover-Jump over
-    RAIL_CROSSING      // Closing rail crossing boom barrier -> Aero-Skim under
+    RAIL_CROSSING,     // Closing rail crossing boom barrier -> Aero-Skim under
+    COLLAPSED_RUBBLE   // Fallen building concrete & rebar pile during Earthquake!
 }
 
 enum class RandomEventType {
@@ -43,7 +44,9 @@ enum class RandomEventType {
     TAILWIND_SURGE,    // Golden wind tunnel: boosted speed & low-gravity soaring jumps
     ROADWORK_GAUNTLET, // Fast jump/skim construction rhythm + bonus Shield on clear
     CITY_BLACKOUT,     // Dramatic night blackout, bright headlights & glowing windows, 2× coins
-    DRONE_PURSUIT      // BOSS EVENT: Red-Blue 3D Patrol Drone locking & dropping plasma mines!
+    DRONE_PURSUIT,     // BOSS EVENT: Red-Blue 3D Patrol Drone locking & dropping plasma mines!
+    EARTHQUAKE,        // NATURAL DISASTER: Seismic tremor toppling buildings onto road & sidewalks!
+    FLASH_FLOOD        // NATURAL DISASTER: Rising rushing realistic floodwater & drifting hazards!
 }
 
 data class ActiveRandomEvent(
@@ -142,7 +145,8 @@ enum class ImpactBurstKind {
     CRAFT_CRASH,
     OBSTACLE_SMASH,
     GROUND_BOUNCE,
-    STEAM_BLAST
+    STEAM_BLAST,
+    BUILDING_COLLAPSE
 }
 
 data class PhysicsImpactEvent(
@@ -222,7 +226,14 @@ data class StreetBuilding(
     val windowRows: Int = 4,
     var hasSignboard: Boolean = false,
     var zone: DistrictZone = DistrictZone.DOWNTOWN,
-    var archetype: Int = 0
+    var archetype: Int = 0,
+    var collapseAngle: Float = 0f,
+    var collapsePitch: Float = 0f,
+    var collapseSink: Float = 0f,
+    var collapseVel: Float = 0f,
+    var collapseDir: Float = 0f,
+    var collapseTriggered: Boolean = false,
+    var impactEmitted: Boolean = false
 )
 
 data class StreetProp(
@@ -391,6 +402,9 @@ enum class GameEvent {
     REVIVE_USED,
     OBSTACLE_SMASH,
     CRASH_BOUNCE,
+    DISASTER_EARTHQUAKE,
+    BUILDING_COLLAPSE,
+    DISASTER_FLOOD,
     CRASH_OFFER_REVIVE,
     GAME_OVER
 }

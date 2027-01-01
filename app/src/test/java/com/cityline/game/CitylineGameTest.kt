@@ -368,15 +368,59 @@ class CitylineGameTest {
     }
 
     @Test
+    fun earthquakeCollapsesBuildingsAndFlashFloodRaisesWater() {
+        // 1. EARTHQUAKE topples buildings, spawns COLLAPSED_RUBBLE, and emits masonry collapse impacts
+        val quakeEngine = GameEngine(Random(77))
+        quakeEngine.startNewRun(CityId.ISTANBUL)
+        quakeEngine.startRandomEvent(RandomEventType.EARTHQUAKE)
+
+        var sawCollapsingBuilding = false
+        var sawRubbleObstacle = false
+        var sawCollapseImpact = false
+        repeat(240) {
+            quakeEngine.update(0.02f)
+            quakeEngine.player.invulnerableTimer = 1.0f // stay alive while observing full disaster
+            if (quakeEngine.buildings.any { it.collapseTriggered && kotlin.math.abs(it.collapseAngle) > 25f }) {
+                sawCollapsingBuilding = true
+            }
+            if (quakeEngine.obstacles.any { it.kind == ObstacleKind.COLLAPSED_RUBBLE }) {
+                sawRubbleObstacle = true
+            }
+            if (quakeEngine.pendingImpactEvents.any { it.kind == com.cityline.game.model.ImpactBurstKind.BUILDING_COLLAPSE }) {
+                sawCollapseImpact = true
+            }
+        }
+        assertTrue("Expected earthquakeIntensity to ramp up", quakeEngine.earthquakeIntensity > 0.7f)
+        assertTrue("Expected buildings to tilt and collapse during Earthquake", sawCollapsingBuilding)
+        assertTrue("Expected fallen COLLAPSED_RUBBLE hazard on the road", sawRubbleObstacle)
+        assertTrue("Expected BUILDING_COLLAPSE debris impact burst", sawCollapseImpact)
+
+        // 2. FLASH_FLOOD raises floodLevel & rainIntensity and drains after event clears
+        val floodEngine = GameEngine(Random(83))
+        floodEngine.startNewRun(CityId.LONDON)
+        floodEngine.startRandomEvent(RandomEventType.FLASH_FLOOD)
+        repeat(100) {
+            floodEngine.player.invulnerableTimer = 1.0f
+            floodEngine.update(0.02f)
+        }
+        assertTrue("Expected floodLevel to rise during Flash Flood", floodEngine.floodLevel > 0.8f)
+        assertTrue("Expected heavy rain during Flash Flood", floodEngine.rainIntensity > 0.8f)
+    }
+
+    @Test
     fun allFourLanguagesCoverAllCitiesCraftsEventsAchievementsAndSettings() {
         assertEquals(7, CityId.entries.size)
         assertEquals(6, DistrictZone.entries.size)
+        assertEquals(9, RandomEventType.entries.size)
         for (lang in AppLanguage.entries) {
             val c = GameStrings.of(lang)
             for (city in CityId.entries) assertTrue(c.cityNames[city]?.isNotBlank() == true)
             for (zone in DistrictZone.entries) assertTrue(c.zoneNames[zone]?.isNotBlank() == true)
             for (craft in HoverCraftModel.entries) assertTrue(c.craftNames[craft]?.isNotBlank() == true)
-            for (ev in RandomEventType.entries) assertTrue(c.eventNames[ev]?.isNotBlank() == true)
+            for (ev in RandomEventType.entries) {
+                assertTrue(c.eventNames[ev]?.isNotBlank() == true)
+                assertTrue(c.eventBadges[ev]?.isNotBlank() == true)
+            }
             for (ach in AchievementId.entries) {
                 assertTrue(c.achievementNames[ach]?.isNotBlank() == true)
                 assertTrue(c.achievementDescs[ach]?.isNotBlank() == true)

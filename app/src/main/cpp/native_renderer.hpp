@@ -20,18 +20,19 @@ namespace cityline {
 
 /**
  * Native C++20 Multi-Pass OpenGL ES 3.0 PBR Engine:
- * - 12 Full 1024x1024 PBR Material Sets (36 textures: Albedo + Normal + Roughness/Emissive/AO)
- * - 6 Seamless District Zones + 7 Building Archetypes + 11 Obstacle Types
+ * - 13 Full 1024x1024 PBR Material Sets (39 textures: Albedo + Normal + Roughness/Emissive/AO)
+ * - 6 Seamless District Zones + 7 Building Archetypes + 12 Obstacle Types + Natural Disasters
  * - Hardware Trilinear Mipmaps + Anisotropic Filtering (up to 8x)
  * - Offscreen HDR Scene FBO + Ping-Pong Gaussian Bloom + ACES Filmic Composite + Speed Warp
  * - 600-particle zero-GC C++ physics pool
  */
 class NativeCityRenderer {
 public:
-    static constexpr int kTexSlots = 12; // 0=asphalt, 1=sidewalk, 2..8=7 cities, 9=craft_hull, 10=container_steel, 11=park_grass
+    static constexpr int kTexSlots = 13; // 0=asphalt, 1=sidewalk, 2..8=7 cities, 9=craft_hull, 10=container_steel, 11=park_grass, 12=water_ocean
     static constexpr int kCraftHullSlot = 9;
     static constexpr int kContainerSlot = 10;
     static constexpr int kGrassSlot = 11;
+    static constexpr int kWaterSlot = 12;
 
     void onSurfaceCreated() {
         glEnable(GL_DEPTH_TEST);
@@ -135,6 +136,8 @@ public:
             debris_.emitObstacleSmash(x, y, glZ, vx, vy, glVz, colA, colB, particles_);
         } else if (kind == 2) {
             debris_.emitBounceSparks(x, y, glZ, vx, glVz, colA, colB, particles_);
+        } else if (kind == 4) {
+            debris_.emitBuildingCollapse(x, y, glZ, vx, vy, glVz, colA, colB, particles_);
         } else {
             debris_.emitSteamBlast(x, y, glZ, colA, colB, particles_);
         }
@@ -176,6 +179,7 @@ public:
         const float blackout         = header[19];
         const float shakeIntensity   = header[20];
         const float flashAlpha       = header[21];
+        const float floodLevel       = std::clamp(header[22], 0.0f, 1.0f);
         const int   flashColor       = palette[23];
         const float transitGateZ     = header[23];
         const float borderGateZ      = header[24];
@@ -209,6 +213,7 @@ public:
         const float crashTimeScale   = std::clamp(header[52], 0.1f, 1.0f);
         const float crashVx          = header[53];
         const float crashVz          = header[54];
+        const float earthquakeLevel  = std::clamp(header[55], 0.0f, 1.0f);
 
         const int   thrusterHex      = palette[24];
         const int   hangarThrustHex  = palette[25];
@@ -216,6 +221,9 @@ public:
         float physDt = (crashActive > 0) ? (dt * crashTimeScale) : dt;
         if (isPlaying > 0 && hangarActive == 0 && crashActive == 0) {
             particles_.emitThrusterStream(playerX, playerY, -playerZ, bankAngle, thrusterHex, hasTurbo > 0, quality);
+            if (floodLevel > 0.12f && playerY < 0.45f && zoneCurrent != 2) {
+                particles_.emitWaterWake(playerX, 0.06f, -playerZ, floodLevel, quality);
+            }
         } else if (crashActive > 0 && crashElapsed < 2.2f) {
             particles_.emitCrashTrail(crashX, crashY, -crashZ, crashVx, -crashVz, quality);
         }
@@ -316,6 +324,9 @@ public:
         glUniform1i(uGrassAlbedoTex_, 6);
         glUniform1i(uGrassNormalTex_, 7);
         glUniform1i(uGrassPbrTex_, 8);
+        glUniform1i(uWaterAlbedoTex_, 9);
+        glUniform1i(uWaterNormalTex_, 10);
+        glUniform1i(uWaterPbrTex_, 11);
 
         glUniform3f(uCamPos_, camX, camY, camZ);
         glUniform3f(uSunDir_, 0.48f, 0.78f, 0.38f);
@@ -324,6 +335,8 @@ public:
         glUniform1f(uRoadScroll_, roadScroll);
         glUniform1f(uRain_, rainIntensity);
         glUniform1f(uBlackout_, blackout);
+        glUniform1f(uFloodLevel_, hangarActive > 0 ? 0.0f : floodLevel);
+        glUniform1f(uEarthquake_, hangarActive > 0 ? 0.0f : earthquakeLevel);
         if (hangarActive > 0) {
             glUniform3f(uPlayerPos_, 0.0f, 0.46f, -3.20f);
             setUniformColor3(uThrusterColor_, hangarThrustHex);
@@ -344,10 +357,11 @@ public:
         setUniformColor3(uCurb_, palette[14]);
         setUniformColor3(uLane_, palette[17]);
 
-        // 4. 3D Textured PBR City Avenue (Slot 0 = Asphalt + Slot 1 = Granite Sidewalk + Slot 11 = Park Grass!)
+        // 4. 3D Textured PBR City Avenue (Slot 0=Asphalt, Slot 1=Sidewalk, Slot 11=Park Grass, Slot 12=Ocean/Flood Water!)
         bindPrimaryPbrSlot(0);
         bindSecondaryPbrSlot(1);
         bindTertiaryPbrSlot(kGrassSlot);
+        bindQuaternaryPbrSlot(kWaterSlot);
         drawMesh(meshes_.roadPlane, Mat4::identity(), 2, 0xFFFFFFFF);
 
         // 5. 3D Iconic City Horizon Landmark
@@ -355,18 +369,29 @@ public:
         bindPrimaryPbrSlot(cityTexSlot);
         drawLandmark(cityId, palette, worldTime);
 
-        // 6. 6 Seamless District Zones + 7 Distinct 3D Building Archetypes!
+        // 6. 6 Seamless District Zones + 7 Distinct 3D Building Archetypes + Earthquake Collapse Physics (Stride 12)!
         for (int i = 0; i < bCount; ++i) {
-            const float* b = buildings + i * 9;
+            const float* b = buildings + i * 12;
             float bx = b[0], bz = b[1], bw = b[2], bh = b[3], bd = b[4];
             int variant = static_cast<int>(b[5]);
             int hasAwning = static_cast<int>(b[6]);
             int bZone = std::clamp(static_cast<int>(b[7]), 0, 5);
             int arch = static_cast<int>(b[8]);
+            float cAngle = b[9], cPitch = b[10], cSink = b[11];
             if (bz < -3.5f || bz > 88.0f) continue;
 
             // Keep Bridge & Tunnel structural segments intact even on Low quality
             if (quality == 0 && bZone != 1 && bZone != 2 && (i % 2 != 0)) continue;
+
+            if (std::abs(cAngle) > 0.05f || std::abs(cPitch) > 0.05f || cSink > 0.005f) {
+                float glZ = -bz;
+                bldgXform_ = mul(Mat4::translate(bx, -cSink, glZ),
+                             mul(Mat4::rotateZ(cAngle),
+                             mul(Mat4::rotateX(cPitch), Mat4::translate(-bx, 0.0f, -glZ))));
+                applyBldgXform_ = true;
+            } else {
+                applyBldgXform_ = false;
+            }
 
             switch (bZone) {
                 case 1:
@@ -391,6 +416,7 @@ public:
                     break;
             }
         }
+        applyBldgXform_ = false;
 
         // 7. Zone-Specific 3D Street Props (lamps, oaks, pines, harbor bollards, bazaar lanterns, bridge masts)
         if (quality >= 1) {
@@ -616,6 +642,30 @@ public:
                         drawObsMesh(meshes_.octaSphere, tipM, 3, 0xFFFF3848);
                     }
                     drawObsMesh(meshes_.unitBox, trsBox(ox, oh - 0.12f, oz + 0.05f, hw * 1.90f, 0.05f, 0.04f), 3, 0xFFFFD43B);
+                } else if (kind == 11) {
+                    // COLLAPSED_RUBBLE: Jagged fallen building masonry slabs, rebar girders & warning dust!
+                    bindPrimaryPbrSlot(cityTexSlot);
+                    int mCol = (colorVar == 0) ? palette[6] : palette[7];
+                    float w = hw * 2.0f;
+                    drawMesh(meshes_.octaSphere, trsBox(ox, 0.015f, oz, w * 1.32f * shadowScale, 0.01f, od * 1.15f * shadowScale), 3, 0x77000000);
+                    // Main broken wall slab tilted across lane
+                    Mat4 slab1 = mul(Mat4::translate(ox, 0.0f, oz),
+                                 mul(Mat4::rotateY(14.0f), mul(Mat4::rotateZ(-11.0f), Mat4::scale(w * 0.92f, oh * 0.85f, od * 0.72f))));
+                    drawObsMesh(meshes_.unitBox, slab1, 1, mCol);
+                    // Secondary tumbled concrete block
+                    Mat4 slab2 = mul(Mat4::translate(ox + hw * 0.28f, 0.0f, oz - od * 0.22f),
+                                 mul(Mat4::rotateY(-24.0f), mul(Mat4::rotateX(16.0f), Mat4::scale(w * 0.65f, oh * 0.68f, od * 0.52f))));
+                    drawObsMesh(meshes_.unitBox, slab2, 1, palette[8]);
+                    // Twisted steel rebar girders poking out of rubble
+                    Mat4 bar1 = mul(Mat4::translate(ox - hw * 0.22f, oh * 0.68f, oz + od * 0.12f),
+                                mul(Mat4::rotateZ(32.0f), mul(Mat4::rotateX(-18.0f), Mat4::scale(0.055f, 0.68f, 0.055f))));
+                    drawObsMesh(meshes_.unitBox, bar1, 0, 0xFF2B3440);
+                    Mat4 bar2 = mul(Mat4::translate(ox + hw * 0.16f, oh * 0.58f, oz - od * 0.08f),
+                                mul(Mat4::rotateZ(-28.0f), mul(Mat4::rotateX(22.0f), Mat4::scale(0.055f, 0.62f, 0.055f))));
+                    drawObsMesh(meshes_.unitBox, bar2, 0, 0xFF2B3440);
+                    // Crisp amber seismic hazard marker along front edge for readability
+                    drawObsMesh(meshes_.unitBox, trsBox(ox, 0.06f, oz + od * 0.44f, w * 0.95f, 0.09f, 0.08f), 3, 0xFFFFB703);
+                    bindPrimaryPbrSlot(kCraftHullSlot);
                 } else {
                     drawObsMesh(meshes_.unitBox, trsBox(ox - hw + 0.05f, 0.0f, oz, 0.10f, oh, 0.14f), 0, palette[21]);
                     drawObsMesh(meshes_.unitBox, trsBox(ox + hw - 0.05f, 0.0f, oz, 0.10f, oh, 0.14f), 0, palette[21]);
@@ -756,6 +806,8 @@ private:
     int viewW_ = 1080, viewH_ = 2400;
     Mat4 vp_ = Mat4::identity();
     Mat4 obsXform_ = Mat4::identity();
+    Mat4 bldgXform_ = Mat4::identity();
+    bool applyBldgXform_ = false;
     NativeMeshLibrary meshes_;
     NativeParticleSystem particles_;
     NativeDebrisSystem debris_;
@@ -764,8 +816,9 @@ private:
     GLint uMvp_, uModel_, uTintColor_, uMatType_, uUseTextures_;
     GLint uAlbedoTex_, uNormalTex_, uPbrTex_, uSideAlbedoTex_, uSideNormalTex_, uSidePbrTex_;
     GLint uGrassAlbedoTex_, uGrassNormalTex_, uGrassPbrTex_;
+    GLint uWaterAlbedoTex_, uWaterNormalTex_, uWaterPbrTex_;
     GLint uCamPos_, uSunDir_, uFogColor_, uFogDensity_;
-    GLint uRoadScroll_, uRain_, uBlackout_, uPlayerPos_, uThrusterColor_;
+    GLint uRoadScroll_, uRain_, uBlackout_, uFloodLevel_, uEarthquake_, uPlayerPos_, uThrusterColor_;
     GLint uWinLit_, uAsphalt_, uSidewalk_, uCurb_, uLane_;
     GLint uZoneCurrent_, uZoneNext_, uZoneSplitZ_, uWorldTime_;
     GLint uExtractScene_, uBlurTex_, uBlurDir_;
@@ -796,6 +849,9 @@ private:
         uGrassAlbedoTex_ = glGetUniformLocation(worldProg_, "uGrassAlbedoTex");
         uGrassNormalTex_ = glGetUniformLocation(worldProg_, "uGrassNormalTex");
         uGrassPbrTex_ = glGetUniformLocation(worldProg_, "uGrassPbrTex");
+        uWaterAlbedoTex_ = glGetUniformLocation(worldProg_, "uWaterAlbedoTex");
+        uWaterNormalTex_ = glGetUniformLocation(worldProg_, "uWaterNormalTex");
+        uWaterPbrTex_ = glGetUniformLocation(worldProg_, "uWaterPbrTex");
 
         uCamPos_ = glGetUniformLocation(worldProg_, "uCamPos");
         uSunDir_ = glGetUniformLocation(worldProg_, "uSunDir");
@@ -804,6 +860,8 @@ private:
         uRoadScroll_ = glGetUniformLocation(worldProg_, "uRoadScroll");
         uRain_ = glGetUniformLocation(worldProg_, "uRain");
         uBlackout_ = glGetUniformLocation(worldProg_, "uBlackout");
+        uFloodLevel_ = glGetUniformLocation(worldProg_, "uFloodLevel");
+        uEarthquake_ = glGetUniformLocation(worldProg_, "uEarthquake");
         uPlayerPos_ = glGetUniformLocation(worldProg_, "uPlayerPos");
         uThrusterColor_ = glGetUniformLocation(worldProg_, "uThrusterColor");
         uWinLit_ = glGetUniformLocation(worldProg_, "uWindowLitColor");
@@ -853,6 +911,16 @@ private:
         glActiveTexture(GL_TEXTURE7);
         glBindTexture(GL_TEXTURE_2D, texNormal_[slot]);
         glActiveTexture(GL_TEXTURE8);
+        glBindTexture(GL_TEXTURE_2D, texPbr_[slot]);
+    }
+
+    void bindQuaternaryPbrSlot(int slot) {
+        if (!texturesReady_ || slot < 0 || slot >= kTexSlots) return;
+        glActiveTexture(GL_TEXTURE9);
+        glBindTexture(GL_TEXTURE_2D, texAlbedo_[slot]);
+        glActiveTexture(GL_TEXTURE10);
+        glBindTexture(GL_TEXTURE_2D, texNormal_[slot]);
+        glActiveTexture(GL_TEXTURE11);
         glBindTexture(GL_TEXTURE_2D, texPbr_[slot]);
     }
 
@@ -1367,11 +1435,11 @@ private:
         drawMesh(meshes_.unitBox, trsBox(bx - sideSign * 0.45f, 0.0f, glZ, 0.42f, 0.48f, bd * 0.88f), 7, 0xFF66B274);
 
         if (arch == 0) {
-            // Stone Park Fountain with glowing turquoise water pool
+            // Stone Park Fountain with realistic shimmering Fresnel water pool & plume!
             drawMesh(meshes_.cylinder, trsBox(bx + sideSign * 0.45f, 0.0f, glZ, 1.55f, 0.32f, 1.55f), 0, 0xFFE6E1D6);
-            drawMesh(meshes_.cylinder, trsBox(bx + sideSign * 0.45f, 0.30f, glZ, 1.32f, 0.06f, 1.32f), 3, 0xFF38BDF8);
+            drawMesh(meshes_.cylinder, trsBox(bx + sideSign * 0.45f, 0.30f, glZ, 1.32f, 0.06f, 1.32f), 8, 0xFF38BDF8);
             drawMesh(meshes_.cylinder, trsBox(bx + sideSign * 0.45f, 0.30f, glZ, 0.28f, 0.95f, 0.28f), 0, 0xFFD9D3C7);
-            drawMesh(meshes_.octaSphere, trsBox(bx + sideSign * 0.45f, 1.35f, glZ, 0.42f, 0.36f, 0.42f), 3, 0xFFB8F0FF);
+            drawMesh(meshes_.octaSphere, trsBox(bx + sideSign * 0.45f, 1.35f, glZ, 0.42f, 0.36f, 0.42f), 8, 0xFFB8F0FF);
         } else if (arch == 1) {
             // Multi-tier Pine Grove
             for (float oz : {-1.1f, 0.95f}) {
@@ -1590,9 +1658,10 @@ private:
     }
 
     void drawMesh(const GlMesh& mesh, const Mat4& model, int matType, int argb) {
-        Mat4 mvp = mul(vp_, model);
+        Mat4 finalModel = applyBldgXform_ ? mul(bldgXform_, model) : model;
+        Mat4 mvp = mul(vp_, finalModel);
         glUniformMatrix4fv(uMvp_, 1, GL_FALSE, mvp.m);
-        glUniformMatrix4fv(uModel_, 1, GL_FALSE, model.m);
+        glUniformMatrix4fv(uModel_, 1, GL_FALSE, finalModel.m);
         glUniform1i(uMatType_, matType);
         float r, g, b, a;
         argbToRgba(argb, r, g, b, a);

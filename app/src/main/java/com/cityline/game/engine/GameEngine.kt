@@ -163,6 +163,11 @@ class GameEngine(
         private set
     var tailwindIntensity: Float = 0f
         private set
+    var floodLevel: Float = 0f
+        private set
+    var earthquakeIntensity: Float = 0f
+        private set
+    private var disasterCollapseTimer: Float = 0f
 
     var currentZone: DistrictZone = DistrictZone.DOWNTOWN
         private set
@@ -367,6 +372,9 @@ class GameEngine(
         rainIntensity = 0f
         blackoutIntensity = 0f
         tailwindIntensity = 0f
+        floodLevel = 0f
+        earthquakeIntensity = 0f
+        disasterCollapseTimer = 0f
 
         speed = BASE_SPEED
         distanceMeters = 0f
@@ -435,6 +443,12 @@ class GameEngine(
         activeRandomEvent = null
         activeCallout = null
         projectedGateSigns = emptyList()
+        rainIntensity = 0f
+        blackoutIntensity = 0f
+        tailwindIntensity = 0f
+        floodLevel = 0f
+        earthquakeIntensity = 0f
+        disasterCollapseTimer = 0f
         currentZone = DistrictZone.DOWNTOWN
         spawningZone = DistrictZone.DOWNTOWN
         zoneTransitionZ = 200f
@@ -583,12 +597,16 @@ class GameEngine(
         if (cityBlend < 1f) cityBlend = (cityBlend + dt * 0.45f).coerceAtMost(1f)
 
         val evType = activeRandomEvent?.type
-        val targetRain = if (evType == RandomEventType.RAIN_STORM) 1f else 0f
+        val targetRain = if (evType == RandomEventType.RAIN_STORM || evType == RandomEventType.FLASH_FLOOD) 1f else 0f
         val targetBlackout = if (evType == RandomEventType.CITY_BLACKOUT) 1f else 0f
         val targetTailwind = if (evType == RandomEventType.TAILWIND_SURGE) 1f else 0f
+        val targetFlood = if (evType == RandomEventType.FLASH_FLOOD) 1f else 0f
+        val targetQuake = if (evType == RandomEventType.EARTHQUAKE) 1f else 0f
         rainIntensity += (targetRain - rainIntensity) * min(1f, dt * 2.4f)
         blackoutIntensity += (targetBlackout - blackoutIntensity) * min(1f, dt * 2.2f)
         tailwindIntensity += (targetTailwind - tailwindIntensity) * min(1f, dt * 2.5f)
+        floodLevel += (targetFlood - floodLevel) * min(1f, dt * 1.65f)
+        earthquakeIntensity += (targetQuake - earthquakeIntensity) * min(1f, dt * 2.2f)
 
         activeCallout?.let { c ->
             c.age += dt
@@ -648,6 +666,7 @@ class GameEngine(
         val eventSpeedMul = when (activeRandomEvent?.type) {
             RandomEventType.TAILWIND_SURGE -> 1.22f
             RandomEventType.DRONE_PURSUIT -> 1.12f
+            RandomEventType.FLASH_FLOOD -> 0.94f
             else -> 1f
         }
         val targetSpeed = (if (player.hasTurbo) baseTarget * 1.46f else baseTarget) * eventSpeedMul
@@ -673,7 +692,11 @@ class GameEngine(
             nextZoneDist = distanceMeters + 105f + random.nextFloat() * 38f
         }
 
-        val stormBonus = if (activeRandomEvent?.type == RandomEventType.RAIN_STORM) 1.5f else 1f
+        val stormBonus = when (activeRandomEvent?.type) {
+            RandomEventType.EARTHQUAKE, RandomEventType.FLASH_FLOOD -> 1.75f
+            RandomEventType.RAIN_STORM -> 1.5f
+            else -> 1f
+        }
         score += dz * 0.75f * effectiveMultiplier() * stormBonus
 
         missionDistanceCarry += distDelta
@@ -683,11 +706,24 @@ class GameEngine(
             advanceMission(MissionKind.RUN_DISTANCE, whole)
         }
 
-        // Crosswind nudge during Rain Storm
+        // Environmental forces during Rain Storm, Flash Flood, and Earthquake
         activeRandomEvent?.let { ev ->
-            if (ev.type == RandomEventType.RAIN_STORM) {
-                val gust = ev.windDirection * 0.24f * (0.6f + 0.4f * sin(worldTime * 3.2f))
-                player.targetX = (player.targetX + gust * dt).coerceIn(-PLAYER_MAX_X, PLAYER_MAX_X)
+            when (ev.type) {
+                RandomEventType.RAIN_STORM -> {
+                    val gust = ev.windDirection * 0.24f * (0.6f + 0.4f * sin(worldTime * 3.2f))
+                    player.targetX = (player.targetX + gust * dt).coerceIn(-PLAYER_MAX_X, PLAYER_MAX_X)
+                }
+                RandomEventType.FLASH_FLOOD -> {
+                    if (player.y < 0.25f) {
+                        val currentDrift = ev.windDirection * 0.28f * (0.65f + 0.35f * sin(worldTime * 3.8f))
+                        player.targetX = (player.targetX + currentDrift * dt).coerceIn(-PLAYER_MAX_X, PLAYER_MAX_X)
+                    }
+                }
+                RandomEventType.EARTHQUAKE -> {
+                    val pulse = 0.22f + 0.16f * abs(sin(worldTime * 7.5f))
+                    shakeIntensity = maxOf(shakeIntensity, pulse)
+                }
+                else -> Unit
             }
         }
 
@@ -801,6 +837,12 @@ class GameEngine(
                         bossDrone.lockTimer = 0.78f
                     }
                 }
+            } else if (current.type == RandomEventType.EARTHQUAKE) {
+                disasterCollapseTimer -= dt
+                if (disasterCollapseTimer <= 0f && rem > 1.4f) {
+                    disasterCollapseTimer = 0.85f + random.nextFloat() * 0.45f
+                    triggerRandomBuildingCollapse()
+                }
             }
 
             if (rem <= 0f) {
@@ -823,7 +865,8 @@ class GameEngine(
                     showCallout(CalloutKind.BOSS_ESCAPED, "+$bossBonus")
                     onEvent?.invoke(GameEvent.BOSS_ESCAPED)
                 } else {
-                    val bonus = 150 * effectiveMultiplier()
+                    val baseBonus = if (finishedType == RandomEventType.EARTHQUAKE || finishedType == RandomEventType.FLASH_FLOOD) 250 else 150
+                    val bonus = baseBonus * effectiveMultiplier()
                     score += bonus
                     if (finishedType == RandomEventType.ROADWORK_GAUNTLET) {
                         player.shieldCount = (player.shieldCount + 1).coerceAtMost(2)
@@ -831,7 +874,7 @@ class GameEngine(
                     showCallout(CalloutKind.EVENT_CLEARED, "+$bonus")
                     onEvent?.invoke(GameEvent.RANDOM_EVENT_CLEAR)
                 }
-                nextRandomEventDist = distanceMeters + 105f + random.nextFloat() * 60f
+                nextRandomEventDist = distanceMeters + 100f + random.nextFloat() * 55f
             } else {
                 activeRandomEvent = current.copy(remainingSec = rem)
             }
@@ -839,28 +882,97 @@ class GameEngine(
         }
 
         if (distanceMeters >= nextRandomEventDist && activeBorderGate == null && activeTransitGate == null) {
-            val candidates = RandomEventType.entries.filter { it != lastRandomEventType }
-            val chosen = candidates.random(random)
-            lastRandomEventType = chosen
-            val dur = when (chosen) {
-                RandomEventType.TREASURE_DRONE -> 9.0f
-                RandomEventType.DRONE_PURSUIT -> 13.0f
-                RandomEventType.ROADWORK_GAUNTLET -> 10.5f
-                else -> 11.5f
+            val disasters = listOf(RandomEventType.EARTHQUAKE, RandomEventType.FLASH_FLOOD).filter { it != lastRandomEventType }
+            val chosen = if (disasters.isNotEmpty() && random.nextFloat() < 0.45f) {
+                disasters.random(random)
+            } else {
+                RandomEventType.entries.filter { it != lastRandomEventType }.random(random)
             }
-            val windDir = if (random.nextBoolean()) 1f else -1f
-            activeRandomEvent = ActiveRandomEvent(chosen, dur, dur, windDir)
-            if (chosen == RandomEventType.TREASURE_DRONE) {
+            startRandomEvent(chosen)
+        }
+    }
+
+    internal fun startRandomEvent(chosen: RandomEventType) {
+        lastRandomEventType = chosen
+        val dur = when (chosen) {
+            RandomEventType.TREASURE_DRONE -> 9.0f
+            RandomEventType.DRONE_PURSUIT -> 13.0f
+            RandomEventType.EARTHQUAKE -> 13.0f
+            RandomEventType.FLASH_FLOOD -> 13.0f
+            RandomEventType.ROADWORK_GAUNTLET -> 10.5f
+            else -> 11.5f
+        }
+        val windDir = if (random.nextBoolean()) 1f else -1f
+        activeRandomEvent = ActiveRandomEvent(chosen, dur, dur, windDir)
+        when (chosen) {
+            RandomEventType.TREASURE_DRONE -> {
                 treasureDrone.active = true
                 treasureDrone.dropTimer = 0.2f
-            } else if (chosen == RandomEventType.DRONE_PURSUIT) {
+            }
+            RandomEventType.DRONE_PURSUIT -> {
                 bossDrone.active = true
                 bossDrone.x = 0f
                 bossDrone.attackCooldown = 1.2f
                 bossDrone.lockTimer = 0f
             }
-            showCallout(CalloutKind.EVENT_STARTED, chosen.name)
-            onEvent?.invoke(GameEvent.RANDOM_EVENT_START)
+            RandomEventType.EARTHQUAKE -> {
+                disasterCollapseTimer = 0.35f
+                shakeIntensity = maxOf(shakeIntensity, 0.72f)
+                screenFlashColor = 0xFFD97706.toInt()
+                screenFlashAlpha = 0.24f
+                onEvent?.invoke(GameEvent.DISASTER_EARTHQUAKE)
+            }
+            RandomEventType.FLASH_FLOOD -> {
+                shakeIntensity = maxOf(shakeIntensity, 0.36f)
+                screenFlashColor = 0xFF0EA5E9.toInt()
+                screenFlashAlpha = 0.24f
+                onEvent?.invoke(GameEvent.DISASTER_FLOOD)
+            }
+            else -> Unit
+        }
+        showCallout(CalloutKind.EVENT_STARTED, chosen.name)
+        onEvent?.invoke(GameEvent.RANDOM_EVENT_START)
+    }
+
+    private fun triggerRandomBuildingCollapse() {
+        val candidates = buildings.filter {
+            !it.collapseTriggered &&
+                it.z in 24f..68f &&
+                it.zone != DistrictZone.BRIDGE &&
+                it.zone != DistrictZone.TUNNEL
+        }
+        if (candidates.isEmpty()) return
+        val b = candidates.random(random)
+        val fallInward = random.nextFloat() < 0.56f
+        b.collapseTriggered = true
+        // Mat4::rotateZ(+deg) tilts +Y toward -X (left); rotateZ(-deg) tilts +Y toward +X (right)
+        b.collapseDir = if (fallInward) {
+            if (b.x < 0f) -1f else 1f
+        } else {
+            if (b.x < 0f) 1f else -1f
+        }
+        b.collapseVel = 18f + random.nextFloat() * 14f
+        b.collapsePitch = (random.nextFloat() - 0.5f) * 26f
+        b.impactEmitted = false
+
+        // When a building topples inward toward the avenue, crash a dodgeable concrete rubble pile onto that outer lane!
+        if (fallInward) {
+            val laneX = if (b.x < 0f) -0.56f else 0.56f
+            val crowded = obstacles.count { abs(it.z - b.z) < 7.5f } >= 2
+            if (!crowded) {
+                obstacles.add(
+                    Obstacle(
+                        id = nextEntityId++,
+                        kind = ObstacleKind.COLLAPSED_RUBBLE,
+                        x = laneX,
+                        z = b.z,
+                        halfWidth = 0.30f,
+                        height = 0.86f,
+                        depth = 1.65f,
+                        colorVariant = b.wallVariant
+                    )
+                )
+            }
         }
     }
 
@@ -1502,6 +1614,7 @@ class GameEngine(
         ObstacleKind.WRECKING_BALL -> 3.60f
         ObstacleKind.CONTAINER_STACK -> 4.20f
         ObstacleKind.DOUBLE_DECKER_BUS -> 4.60f
+        ObstacleKind.COLLAPSED_RUBBLE -> 3.40f
         ObstacleKind.STEAM_VENT -> 99.0f
     }
 
@@ -1525,6 +1638,7 @@ class GameEngine(
                 c to 0xFFFFB703.toInt()
             }
             ObstacleKind.RAIL_CROSSING -> 0xFFE63946.toInt() to 0xFFF8FAFC.toInt()
+            ObstacleKind.COLLAPSED_RUBBLE -> pal.buildingWallA to 0xFFD4C5A9.toInt()
             else -> (if (obs.colorVariant == 0) pal.vehicleBodyA else pal.vehicleBodyB) to 0xFFFFD43B.toInt()
         }
     }
@@ -2057,6 +2171,13 @@ class GameEngine(
 
     private fun configureScenerySlot(b: StreetBuilding, side: Float, zone: DistrictZone, slotIdx: Int) {
         b.zone = zone
+        b.collapseAngle = 0f
+        b.collapsePitch = 0f
+        b.collapseSink = 0f
+        b.collapseVel = 0f
+        b.collapseDir = 0f
+        b.collapseTriggered = false
+        b.impactEmitted = false
         when (zone) {
             DistrictZone.DOWNTOWN -> {
                 val arch = pickDowntownArchetype(currentCityId, slotIdx)
@@ -2180,6 +2301,31 @@ class GameEngine(
         val loopLen = 18 * 5.4f
         for (b in buildings) {
             b.z -= dz
+            if (b.collapseTriggered) {
+                b.collapseVel = (b.collapseVel + 108f * dt).coerceAtMost(135f)
+                val maxAngle = 72f
+                b.collapseAngle = (b.collapseAngle + b.collapseDir * b.collapseVel * dt).coerceIn(-maxAngle, maxAngle)
+                val frac = (abs(b.collapseAngle) / maxAngle).coerceIn(0f, 1f)
+                b.collapseSink = frac * frac * (b.height * 0.24f)
+                if (abs(b.collapseAngle) >= 38f && !b.impactEmitted) {
+                    b.impactEmitted = true
+                    shakeIntensity = maxOf(shakeIntensity, 0.56f)
+                    val impactX = (b.x - b.collapseDir * b.height * 0.36f).coerceIn(-2.8f, 2.8f)
+                    val pal = currentPalette
+                    queueImpactEvent(
+                        ImpactBurstKind.BUILDING_COLLAPSE,
+                        impactX,
+                        0.65f,
+                        b.z,
+                        -b.collapseDir * 3.8f,
+                        5.2f,
+                        1.2f,
+                        pal.buildingWallA,
+                        0xFFD4C5A9.toInt()
+                    )
+                    onEvent?.invoke(GameEvent.BUILDING_COLLAPSE)
+                }
+            }
             if (b.z < -4.0f) {
                 b.z += loopLen
                 val side = if (b.x < 0f) -1f else 1f
