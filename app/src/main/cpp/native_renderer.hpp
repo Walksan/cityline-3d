@@ -20,7 +20,7 @@ namespace cityline {
 
 /**
  * Native C++20 Multi-Pass OpenGL ES 3.0 PBR Engine:
- * - 10 Full 1024x1024 PBR Material Sets (30 textures: Albedo + Normal + Roughness/Emissive/AO)
+ * - 12 Full 1024x1024 PBR Material Sets (36 textures: Albedo + Normal + Roughness/Emissive/AO)
  * - 6 Seamless District Zones + 7 Building Archetypes + 11 Obstacle Types
  * - Hardware Trilinear Mipmaps + Anisotropic Filtering (up to 8x)
  * - Offscreen HDR Scene FBO + Ping-Pong Gaussian Bloom + ACES Filmic Composite + Speed Warp
@@ -28,8 +28,10 @@ namespace cityline {
  */
 class NativeCityRenderer {
 public:
-    static constexpr int kTexSlots = 10; // 0=asphalt, 1=sidewalk, 2..8=7 cities, 9=craft_hull
+    static constexpr int kTexSlots = 12; // 0=asphalt, 1=sidewalk, 2..8=7 cities, 9=craft_hull, 10=container_steel, 11=park_grass
     static constexpr int kCraftHullSlot = 9;
+    static constexpr int kContainerSlot = 10;
+    static constexpr int kGrassSlot = 11;
 
     void onSurfaceCreated() {
         glEnable(GL_DEPTH_TEST);
@@ -311,6 +313,9 @@ public:
         glUniform1i(uSideAlbedoTex_, 3);
         glUniform1i(uSideNormalTex_, 4);
         glUniform1i(uSidePbrTex_, 5);
+        glUniform1i(uGrassAlbedoTex_, 6);
+        glUniform1i(uGrassNormalTex_, 7);
+        glUniform1i(uGrassPbrTex_, 8);
 
         glUniform3f(uCamPos_, camX, camY, camZ);
         glUniform3f(uSunDir_, 0.48f, 0.78f, 0.38f);
@@ -339,9 +344,10 @@ public:
         setUniformColor3(uCurb_, palette[14]);
         setUniformColor3(uLane_, palette[17]);
 
-        // 4. 3D Textured PBR City Avenue (Slot 0 = Asphalt + Slot 1 = Granite Sidewalk!)
+        // 4. 3D Textured PBR City Avenue (Slot 0 = Asphalt + Slot 1 = Granite Sidewalk + Slot 11 = Park Grass!)
         bindPrimaryPbrSlot(0);
         bindSecondaryPbrSlot(1);
+        bindTertiaryPbrSlot(kGrassSlot);
         drawMesh(meshes_.roadPlane, Mat4::identity(), 2, 0xFFFFFFFF);
 
         // 5. 3D Iconic City Horizon Landmark
@@ -371,9 +377,11 @@ public:
                     break;
                 case 3:
                     drawHarborSegment(bx, bz, bw, bh, bd, variant, arch, palette, quality, worldTime);
+                    bindPrimaryPbrSlot(cityTexSlot);
                     break;
                 case 4:
                     drawParkSegment(bx, bz, bw, bh, bd, arch, cityId, palette, quality);
+                    bindPrimaryPbrSlot(cityTexSlot);
                     break;
                 case 5:
                     drawBazaarSegment(bx, bz, bw, bh, bd, variant, arch, palette, quality, worldTime);
@@ -558,18 +566,20 @@ public:
                         drawMesh(meshes_.cylinder, trsBox(ox, 0.055f, oz, hw * 1.15f, 0.02f, hw * 1.15f), 0, 0xFF151920);
                     }
                 } else if (kind == 8) {
-                    // CONTAINER_STACK: Massive corrugated harbor cargo stack
+                    // CONTAINER_STACK: Massive photorealistic corrugated harbor cargo stack
+                    bindPrimaryPbrSlot(kContainerSlot);
                     int cCol = static_cast<int>(kContCols[std::clamp(colorVar, 0, 3)]);
                     float w = hw * 2.0f;
                     drawMesh(meshes_.octaSphere, trsBox(ox, 0.015f, oz, w * 1.12f * shadowScale, 0.01f, od * 1.06f * shadowScale), 3, 0x77000000);
-                    drawObsMesh(meshes_.unitBox, trsBox(ox, 0.0f, oz, w, 0.95f, od), 0, cCol);
+                    drawObsMesh(meshes_.unitBox, trsBox(ox, 0.0f, oz, w, 0.95f, od), 6, cCol);
                     drawObsMesh(meshes_.unitBox, trsBox(ox, 0.04f, oz + od * 0.51f, w * 0.96f, 0.12f, 0.04f), 3, 0xFFFFB703);
                     for (float sx : {-hw + 0.04f, hw - 0.04f}) {
                         drawObsMesh(meshes_.unitBox, trsBox(ox + sx, 0.0f, oz + od * 0.48f, 0.08f, oh, 0.08f), 0, 0xFF202833);
                     }
                     int topCol = static_cast<int>(kContCols[(colorVar + 2) & 3]);
                     float topShift = (colorVar >= 2) ? 0.12f : 0.0f;
-                    drawObsMesh(meshes_.unitBox, trsBox(ox, 0.96f, oz + topShift, w * 0.96f, oh - 0.96f, od * 0.90f), 0, topCol);
+                    drawObsMesh(meshes_.unitBox, trsBox(ox, 0.96f, oz + topShift, w * 0.96f, oh - 0.96f, od * 0.90f), 6, topCol);
+                    bindPrimaryPbrSlot(kCraftHullSlot);
                 } else if (kind == 9) {
                     // TRAFFIC_CONES: Row of 3 or 4 individual bright safety-orange highway cones
                     int nCones = (hw > 0.65f) ? 4 : 3;
@@ -753,6 +763,7 @@ private:
     GLint uSkyTop_, uSkyMid_, uSkyHorizon_, uSunColor_, uSunPos_, uAspect_, uSkyRain_, uSkyBlackout_, uSkyTime_;
     GLint uMvp_, uModel_, uTintColor_, uMatType_, uUseTextures_;
     GLint uAlbedoTex_, uNormalTex_, uPbrTex_, uSideAlbedoTex_, uSideNormalTex_, uSidePbrTex_;
+    GLint uGrassAlbedoTex_, uGrassNormalTex_, uGrassPbrTex_;
     GLint uCamPos_, uSunDir_, uFogColor_, uFogDensity_;
     GLint uRoadScroll_, uRain_, uBlackout_, uPlayerPos_, uThrusterColor_;
     GLint uWinLit_, uAsphalt_, uSidewalk_, uCurb_, uLane_;
@@ -782,6 +793,9 @@ private:
         uSideAlbedoTex_ = glGetUniformLocation(worldProg_, "uSideAlbedoTex");
         uSideNormalTex_ = glGetUniformLocation(worldProg_, "uSideNormalTex");
         uSidePbrTex_ = glGetUniformLocation(worldProg_, "uSidePbrTex");
+        uGrassAlbedoTex_ = glGetUniformLocation(worldProg_, "uGrassAlbedoTex");
+        uGrassNormalTex_ = glGetUniformLocation(worldProg_, "uGrassNormalTex");
+        uGrassPbrTex_ = glGetUniformLocation(worldProg_, "uGrassPbrTex");
 
         uCamPos_ = glGetUniformLocation(worldProg_, "uCamPos");
         uSunDir_ = glGetUniformLocation(worldProg_, "uSunDir");
@@ -829,6 +843,16 @@ private:
         glActiveTexture(GL_TEXTURE4);
         glBindTexture(GL_TEXTURE_2D, texNormal_[slot]);
         glActiveTexture(GL_TEXTURE5);
+        glBindTexture(GL_TEXTURE_2D, texPbr_[slot]);
+    }
+
+    void bindTertiaryPbrSlot(int slot) {
+        if (!texturesReady_ || slot < 0 || slot >= kTexSlots) return;
+        glActiveTexture(GL_TEXTURE6);
+        glBindTexture(GL_TEXTURE_2D, texAlbedo_[slot]);
+        glActiveTexture(GL_TEXTURE7);
+        glBindTexture(GL_TEXTURE_2D, texNormal_[slot]);
+        glActiveTexture(GL_TEXTURE8);
         glBindTexture(GL_TEXTURE_2D, texPbr_[slot]);
     }
 
@@ -1318,12 +1342,13 @@ private:
                 drawSegment({cx, 6.18f, glZ}, {cx - 1.6f, 5.38f, glZ}, 0.045f, 0, 0xFF26303B);
             }
         } else {
-            // Stacked corrugated shipping containers on concrete dock pier
+            // Stacked photorealistic corrugated shipping containers on concrete dock pier
+            bindPrimaryPbrSlot(kContainerSlot);
             int tiers = 1 + (variant % 3);
             for (int t = 0; t < tiers; ++t) {
                 int cCol = static_cast<int>(kContCols[(variant + t) & 3]);
                 float tierY = t * 1.02f;
-                drawMesh(meshes_.unitBox, trsBox(bx + sideSign * (t * 0.06f), tierY, glZ, bw * 0.92f, 0.96f, bd * 0.88f), 0, cCol);
+                drawMesh(meshes_.unitBox, trsBox(bx + sideSign * (t * 0.06f), tierY, glZ, bw * 0.92f, 0.96f, bd * 0.88f), 6, cCol);
                 drawMesh(meshes_.unitBox, trsBox(bx - sideSign * (bw * 0.44f), tierY, glZ + bd * 0.38f, 0.08f, 0.96f, 0.08f), 0, pal[21]);
             }
             if (quality >= 2 && arch == 2) {
@@ -1337,8 +1362,9 @@ private:
         float sideSign = (bx < 0.0f) ? -1.0f : 1.0f;
         int leafCol = (cityId == 4 || cityId == 6) ? static_cast<int>(0xFF5A8F4Au) : static_cast<int>(0xFF3E8E5Au);
 
-        // Low sculpted green hedge edging the stone promenade
-        drawMesh(meshes_.unitBox, trsBox(bx - sideSign * 0.45f, 0.0f, glZ, 0.42f, 0.48f, bd * 0.88f), 0, 0xFF2D6A4F);
+        // Low sculpted green hedge edging the stone promenade with photorealistic foliage PBR
+        bindPrimaryPbrSlot(kGrassSlot);
+        drawMesh(meshes_.unitBox, trsBox(bx - sideSign * 0.45f, 0.0f, glZ, 0.42f, 0.48f, bd * 0.88f), 7, 0xFF66B274);
 
         if (arch == 0) {
             // Stone Park Fountain with glowing turquoise water pool

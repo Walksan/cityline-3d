@@ -132,7 +132,7 @@ in vec3 vVertColor;
 in vec2 vUv;
 
 uniform vec4 uTintColor;
-uniform int uMatType; // 0=lit matte, 1=PBR city building, 2=PBR city avenue, 3=emissive, 4=PBR metallic craft/vehicle, 5=metallic untextured coin/shield
+uniform int uMatType; // 0=lit matte, 1=PBR city building, 2=PBR city avenue, 3=emissive, 4=PBR metallic craft/vehicle, 5=metallic untextured coin/shield, 6=PBR corrugated shipping container, 7=PBR matte park foliage/hedge
 uniform int uUseTextures;
 uniform sampler2D uAlbedoTex;
 uniform sampler2D uNormalTex;
@@ -140,6 +140,9 @@ uniform sampler2D uPbrTex;       // R=Roughness, G=Emissive, B=AO
 uniform sampler2D uSideAlbedoTex;
 uniform sampler2D uSideNormalTex;
 uniform sampler2D uSidePbrTex;
+uniform sampler2D uGrassAlbedoTex;
+uniform sampler2D uGrassNormalTex;
+uniform sampler2D uGrassPbrTex;
 
 uniform vec3 uCamPos;
 uniform vec3 uSunDir;
@@ -247,15 +250,20 @@ void main() {
             roughness = 0.15;
             metallic = 0.18;
         } else if (localZone == 4 && ax > 1.72) {
-            // PARK: Sunlit organic grass turf textured by sidewalk luminance
-            vec2 gUv = vec2(vWorldPos.x * 0.38, wz * 0.30);
-            vec3 alb = texture(uSideAlbedoTex, gUv).rgb;
-            float grain = dot(alb, vec3(0.333));
-            vec3 turfA = vec3(0.16, 0.42, 0.19);
-            vec3 turfB = vec3(0.29, 0.58, 0.26);
-            baseColor = mix(turfA, turfB, clamp(grain * 1.25, 0.0, 1.0));
-            baseColor = mix(baseColor, baseColor * 0.45, uBlackout);
-            roughness = 0.88;
+            // PARK: Real 1024x1024 Photorealistic Forest/Park Grass PBR Turf (dual-scale anti-tiling blend!)
+            vec2 gUv1 = vec2(vWorldPos.x * 0.42, wz * 0.42);
+            vec2 gUv2 = vec2(wz * 0.14 + 0.37, vWorldPos.x * 0.14 + 0.61);
+            vec3 alb1 = texture(uGrassAlbedoTex, gUv1).rgb;
+            vec3 alb2 = texture(uGrassAlbedoTex, gUv2).rgb;
+            vec3 nrm = texture(uGrassNormalTex, gUv1).rgb;
+            vec3 pbr = texture(uGrassPbrTex, gUv1).rgb;
+
+            baseColor = mix(alb1, alb2, 0.28) * 1.18;
+            baseColor = mix(baseColor, baseColor * 0.40, uBlackout);
+            N = perturbNormal(N, vWorldPos, gUv1, nrm, 0.88);
+            roughness = mix(clamp(pbr.r, 0.68, 0.96), 0.30, uRain * 0.65);
+            metallic = 0.02;
+            ao = clamp(pbr.b, 0.42, 1.0);
         } else if (ax > 1.15) {
             vec2 sUv = vec2(vWorldPos.x * 0.46, wz * 0.34);
             vec3 alb = texture(uSideAlbedoTex, sUv).rgb;
@@ -409,6 +417,31 @@ void main() {
         metallic = 0.88;
         float fresnel = pow(max(1.0 - max(dot(N, V), 0.0), 0.0001), 2.4);
         emissive += baseColor * fresnel * 0.45;
+    } else if (uMatType == 6 && uUseTextures > 0) {
+        // Real 1024x1024 Photorealistic Corrugated Steel Shipping Container PBR
+        // Uses box-local vUv so corrugations, rails & stencils tumble rigidly in 3D physics!
+        vec2 cUv = vec2(vUv.x * 1.35, vUv.y);
+        vec3 alb = texture(uAlbedoTex, cUv).rgb;
+        vec3 nrm = texture(uNormalTex, cUv).rgb;
+        vec3 pbr = texture(uPbrTex, cUv).rgb;
+
+        baseColor = alb * uTintColor.rgb * 1.28;
+        N = perturbNormal(N, vWorldPos, cUv, nrm, 0.95);
+        roughness = mix(clamp(pbr.r, 0.26, 0.86), 0.18, uRain * 0.55);
+        metallic = 0.46;
+        ao = clamp(pbr.b, 0.42, 1.0);
+    } else if (uMatType == 7 && uUseTextures > 0) {
+        // Real 1024x1024 Photorealistic Matte Organic Park Foliage & Hedges PBR
+        vec2 fUv = vec2(vUv.x * 2.2, vUv.y * 1.1);
+        vec3 alb = texture(uAlbedoTex, fUv).rgb;
+        vec3 nrm = texture(uNormalTex, fUv).rgb;
+        vec3 pbr = texture(uPbrTex, fUv).rgb;
+
+        baseColor = alb * mix(vec3(1.0), uTintColor.rgb * 1.35, 0.26) * 1.12;
+        N = perturbNormal(N, vWorldPos, fUv, nrm, 0.86);
+        roughness = mix(clamp(pbr.r, 0.72, 0.96), 0.34, uRain * 0.55);
+        metallic = 0.02;
+        ao = clamp(pbr.b, 0.42, 1.0);
     }
 
     vec3 litColor;

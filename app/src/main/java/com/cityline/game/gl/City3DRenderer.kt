@@ -16,7 +16,7 @@ import javax.microedition.khronos.opengles.GL10
 
 /**
  * Zero-allocation Kotlin-to-C++20 GL renderer adapter.
- * Uploads all 30 1024x1024 PBR textures (Albedo + Normal + Roughness/Emissive/AO)
+ * Uploads all 36 1024x1024 PBR textures (Albedo + Normal + Roughness/Emissive/AO)
  * directly to C++ OpenGL ES 3.0 VRAM on surface creation and streams live frame state
  * to libcityline_native.so at 60-120fps.
  */
@@ -70,8 +70,10 @@ class City3DRenderer(
             "bldg_newyork",  // 5
             "bldg_cairo",    // 6
             "bldg_london",   // 7
-            "bldg_dubai",    // 8
-            "craft_hull"     // 9
+            "bldg_dubai",      // 8
+            "craft_hull",      // 9
+            "container_steel", // 10
+            "park_grass"       // 11
         )
         val suffixes = arrayOf("albedo", "normal", "pbr")
         val opts = BitmapFactory.Options().apply {
