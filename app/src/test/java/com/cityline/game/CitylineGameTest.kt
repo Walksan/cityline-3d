@@ -8,11 +8,13 @@ import com.cityline.game.model.AchievementId
 import com.cityline.game.model.CalloutKind
 import com.cityline.game.model.CameraMode
 import com.cityline.game.model.CityId
+import com.cityline.game.model.DistrictZone
 import com.cityline.game.model.GamePhase
 import com.cityline.game.model.GameSettings
 import com.cityline.game.model.GraphicsQuality
 import com.cityline.game.model.HoverCraftModel
 import com.cityline.game.model.JumpRamp
+import com.cityline.game.model.Obstacle
 import com.cityline.game.model.ObstacleKind
 import com.cityline.game.model.PlayerProfile
 import com.cityline.game.model.RandomEventType
@@ -198,10 +200,101 @@ class CitylineGameTest {
     }
 
     @Test
+    fun districtZonesBuildingArchetypesAndNewObstaclesWork() {
+        val engine = GameEngine(Random(23))
+        engine.startNewRun(CityId.LONDON)
+        assertEquals(CityId.LONDON, engine.currentCityId)
+        assertEquals(DistrictZone.DOWNTOWN, engine.currentZone)
+        assertTrue("Expected varied downtown building archetypes", engine.buildings.map { it.archetype }.toSet().size > 1)
+
+        engine.startNewRun(CityId.DUBAI)
+        assertEquals(CityId.DUBAI, engine.currentCityId)
+        assertTrue("Expected varied Dubai building archetypes", engine.buildings.map { it.archetype }.toSet().size > 1)
+
+        val visitedZones = mutableSetOf(engine.currentZone)
+        val seenKinds = mutableSetOf<ObstacleKind>()
+        repeat(4500) {
+            engine.player.invulnerableTimer = 1f
+            engine.update(0.02f)
+            visitedZones.add(engine.currentZone)
+            engine.obstacles.forEach { seenKinds.add(it.kind) }
+        }
+        assertTrue("Expected at least 2 distinct district zones visited, got $visitedZones", visitedZones.size >= 2)
+
+        val newKinds = setOf(
+            ObstacleKind.DOUBLE_DECKER_BUS,
+            ObstacleKind.WRECKING_BALL,
+            ObstacleKind.STEAM_VENT,
+            ObstacleKind.CONTAINER_STACK,
+            ObstacleKind.TRAFFIC_CONES,
+            ObstacleKind.RAIL_CROSSING
+        )
+        val hitNewKinds = seenKinds.intersect(newKinds)
+        assertTrue("Expected at least 3 new obstacle types spawned, got $hitNewKinds (all=$seenKinds)", hitNewKinds.size >= 3)
+
+        // Verify STEAM_VENT is harmless while dormant (activeState < 0.55) and lethal when erupting (>= 0.55)
+        val ventEngine = GameEngine(Random(31))
+        ventEngine.startNewRun(CityId.TOKYO)
+        val pz = PerspectiveProjector.PLAYER_Z
+        val dormantVent = Obstacle(
+            id = 8001L,
+            kind = ObstacleKind.STEAM_VENT,
+            x = 0f,
+            z = pz + 0.1f,
+            halfWidth = 0.27f,
+            height = 1.65f,
+            depth = 0.62f,
+            oscSpeed = 0f,
+            oscPhase = 0.1f
+        )
+        ventEngine.obstacles.add(dormantVent)
+        ventEngine.update(0.01f)
+        assertEquals(GamePhase.PLAYING, ventEngine.phase)
+
+        ventEngine.obstacles.clear()
+        val activeVent = Obstacle(
+            id = 8002L,
+            kind = ObstacleKind.STEAM_VENT,
+            x = 0f,
+            z = pz + 0.1f,
+            halfWidth = 0.27f,
+            height = 1.65f,
+            depth = 0.62f,
+            oscSpeed = 0f,
+            oscPhase = 0.8f
+        )
+        ventEngine.obstacles.add(activeVent)
+        ventEngine.update(0.01f)
+        assertEquals(GamePhase.REVIVE_OFFER, ventEngine.phase)
+
+        // Verify RAIL_CROSSING allows Aero-Skim underneath and marks slidUnderCounted
+        val railEngine = GameEngine(Random(37))
+        railEngine.startNewRun(CityId.PARIS)
+        railEngine.player.slideTimer = 0.6f
+        val crossing = Obstacle(
+            id = 8003L,
+            kind = ObstacleKind.RAIL_CROSSING,
+            x = 0f,
+            z = pz + 0.1f,
+            halfWidth = 0.94f,
+            height = 1.18f,
+            bottomClearance = 0.44f,
+            depth = 0.34f
+        )
+        railEngine.obstacles.add(crossing)
+        railEngine.update(0.01f)
+        assertEquals(GamePhase.PLAYING, railEngine.phase)
+        assertTrue("Expected RAIL_CROSSING skim-under to be counted", crossing.slidUnderCounted)
+    }
+
+    @Test
     fun allFourLanguagesCoverAllCitiesCraftsEventsAchievementsAndSettings() {
+        assertEquals(7, CityId.entries.size)
+        assertEquals(6, DistrictZone.entries.size)
         for (lang in AppLanguage.entries) {
             val c = GameStrings.of(lang)
             for (city in CityId.entries) assertTrue(c.cityNames[city]?.isNotBlank() == true)
+            for (zone in DistrictZone.entries) assertTrue(c.zoneNames[zone]?.isNotBlank() == true)
             for (craft in HoverCraftModel.entries) assertTrue(c.craftNames[craft]?.isNotBlank() == true)
             for (ev in RandomEventType.entries) assertTrue(c.eventNames[ev]?.isNotBlank() == true)
             for (ach in AchievementId.entries) {

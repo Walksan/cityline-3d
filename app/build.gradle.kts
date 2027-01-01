@@ -14,8 +14,8 @@ android {
         applicationId = "com.alpha_platform.cityline.game"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "2.2.0-3d-full"
+        versionCode = 5
+        versionName = "2.3.0-districts"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

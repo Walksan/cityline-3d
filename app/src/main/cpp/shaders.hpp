@@ -155,6 +155,10 @@ uniform vec3 uAsphaltColor;
 uniform vec3 uSidewalkColor;
 uniform vec3 uCurbColor;
 uniform vec3 uLaneColor;
+uniform int uZoneCurrent;
+uniform int uZoneNext;
+uniform float uZoneSplitZ;
+uniform float uTime;
 
 out vec4 fragColor;
 
@@ -211,61 +215,165 @@ void main() {
             roughness = 0.82;
         }
     } else if (uMatType == 2 && uUseTextures > 0) {
-        // Real 1024x1024 Photorealistic Asphalt Avenue + Granite Cobblestone Sidewalks!
+        // Real 1024x1024 Photorealistic Avenue + Seamless 6-District Ground Shader!
         float ax = abs(vWorldPos.x);
         float wz = -vWorldPos.z + uRoadScroll;
+        int localZone = (vWorldPos.z < uZoneSplitZ) ? uZoneNext : uZoneCurrent;
 
-        if (ax > 1.15) {
+        if (localZone == 1 && ax > 1.32) {
+            // BRIDGE: Animated shimmering river / sea water beneath & beside the deck
+            float wave1 = sin(vWorldPos.x * 1.9 + uTime * 1.8 + wz * 0.42);
+            float wave2 = cos(vWorldPos.x * 3.1 - uTime * 2.3 + wz * 0.78);
+            float rip = (wave1 + wave2) * 0.5;
+            vec3 deepCol = mix(vec3(0.05, 0.22, 0.34), vec3(0.02, 0.06, 0.12), uBlackout);
+            vec3 crestCol = mix(vec3(0.16, 0.46, 0.58), vec3(0.08, 0.19, 0.28), uBlackout);
+            baseColor = mix(deepCol, crestCol, rip * 0.5 + 0.5);
+            float foam = smoothstep(1.60, 1.32, ax) * (0.45 + 0.55 * abs(wave1));
+            baseColor = mix(baseColor, vec3(0.76, 0.88, 0.94), foam * 0.52);
+            N = normalize(vec3(wave1 * 0.14, 1.0, wave2 * 0.14));
+            roughness = 0.12;
+            metallic = 0.22;
+            vec3 reflSky = mix(uFogColor, vec3(0.10, 0.16, 0.26), uBlackout);
+            baseColor = mix(baseColor, reflSky, 0.30);
+        } else if (localZone == 3 && ax > 3.90) {
+            // HARBOR: Deep industrial harbor water beyond the concrete pier edge
+            float wave = sin(vWorldPos.x * 1.4 - uTime * 1.5 + wz * 0.35) * 0.5 + 0.5;
+            vec3 waterA = mix(vec3(0.06, 0.19, 0.28), vec3(0.02, 0.05, 0.10), uBlackout);
+            vec3 waterB = mix(vec3(0.14, 0.34, 0.44), vec3(0.06, 0.14, 0.22), uBlackout);
+            baseColor = mix(waterA, waterB, wave);
+            float edgeFoam = smoothstep(4.25, 3.90, ax) * wave;
+            baseColor = mix(baseColor, vec3(0.72, 0.82, 0.86), edgeFoam * 0.45);
+            N = normalize(vec3((wave - 0.5) * 0.18, 1.0, 0.0));
+            roughness = 0.15;
+            metallic = 0.18;
+        } else if (localZone == 4 && ax > 1.72) {
+            // PARK: Sunlit organic grass turf textured by sidewalk luminance
+            vec2 gUv = vec2(vWorldPos.x * 0.38, wz * 0.30);
+            vec3 alb = texture(uSideAlbedoTex, gUv).rgb;
+            float grain = dot(alb, vec3(0.333));
+            vec3 turfA = vec3(0.16, 0.42, 0.19);
+            vec3 turfB = vec3(0.29, 0.58, 0.26);
+            baseColor = mix(turfA, turfB, clamp(grain * 1.25, 0.0, 1.0));
+            baseColor = mix(baseColor, baseColor * 0.45, uBlackout);
+            roughness = 0.88;
+        } else if (ax > 1.15) {
             vec2 sUv = vec2(vWorldPos.x * 0.46, wz * 0.34);
             vec3 alb = texture(uSideAlbedoTex, sUv).rgb;
             vec3 nrm = texture(uSideNormalTex, sUv).rgb;
             vec3 pbr = texture(uSidePbrTex, sUv).rgb;
 
-            baseColor = alb * mix(vec3(1.0), uSidewalkColor * 1.25, 0.22);
-            N = perturbNormal(N, vWorldPos, sUv, nrm, 0.90);
-            roughness = mix(pbr.r, 0.18, uRain * 0.72);
+            if (localZone == 2) {
+                // TUNNEL: Dark industrial concrete apron
+                baseColor = alb * vec3(0.42, 0.46, 0.52);
+                N = perturbNormal(N, vWorldPos, sUv, nrm, 0.80);
+                roughness = mix(pbr.r, 0.30, uRain * 0.5);
+            } else if (localZone == 3) {
+                // HARBOR: Grey concrete pier with yellow-black safety edge at 3.70..3.90
+                baseColor = alb * vec3(0.68, 0.72, 0.76);
+                if (ax > 3.68) {
+                    float hazard = step(0.5, fract((wz + vWorldPos.x) * 1.8));
+                    baseColor = mix(vec3(0.12, 0.14, 0.16), vec3(0.95, 0.72, 0.10), hazard);
+                }
+                N = perturbNormal(N, vWorldPos, sUv, nrm, 0.85);
+                roughness = mix(pbr.r, 0.24, uRain * 0.6);
+            } else if (localZone == 5) {
+                // BAZAAR: Warm ochre sandstone market promenade
+                baseColor = alb * vec3(1.12, 0.90, 0.64);
+                N = perturbNormal(N, vWorldPos, sUv, nrm, 0.92);
+                roughness = mix(pbr.r, 0.26, uRain * 0.55);
+            } else {
+                baseColor = alb * mix(vec3(1.0), uSidewalkColor * 1.25, 0.22);
+                N = perturbNormal(N, vWorldPos, sUv, nrm, 0.90);
+                roughness = mix(pbr.r, 0.18, uRain * 0.72);
+            }
             ao = pbr.b;
         } else if (ax > 1.02) {
-            float joint = step(0.90, fract(wz * 0.55));
-            baseColor = mix(uCurbColor, uCurbColor * 0.76, joint);
-            roughness = mix(0.65, 0.22, uRain * 0.7);
+            if (localZone == 1) {
+                // Steel bridge curb
+                float seam = step(0.92, fract(wz * 0.45));
+                baseColor = mix(vec3(0.32, 0.38, 0.45), vec3(0.18, 0.22, 0.28), seam);
+                roughness = 0.42;
+                metallic = 0.45;
+            } else if (localZone == 2) {
+                // TUNNEL: Curb with glowing amber cat-eye reflector studs!
+                baseColor = vec3(0.24, 0.26, 0.30);
+                float stud = step(0.86, fract(wz * 0.42));
+                emissive += vec3(1.0, 0.72, 0.15) * stud * 0.95;
+                roughness = 0.45;
+            } else if (localZone == 3) {
+                // HARBOR: Hazard-striped dock curb
+                float stripe = step(0.5, fract(wz * 0.9));
+                baseColor = mix(vec3(0.12, 0.13, 0.15), vec3(0.96, 0.72, 0.08), stripe);
+                roughness = 0.60;
+            } else {
+                float joint = step(0.90, fract(wz * 0.55));
+                baseColor = mix(uCurbColor, uCurbColor * 0.76, joint);
+                roughness = mix(0.65, 0.22, uRain * 0.7);
+            }
         } else {
             vec2 rUv = vec2(vWorldPos.x * 0.52, wz * 0.28);
             vec3 alb = texture(uAlbedoTex, rUv).rgb;
             vec3 nrm = texture(uNormalTex, rUv).rgb;
             vec3 pbr = texture(uPbrTex, rUv).rgb;
 
-            baseColor = alb * mix(vec3(0.92), uAsphaltColor * 2.1, 0.18);
-            float puddle = smoothstep(0.62, 0.36, pbr.r) * uRain;
-            // Raised asphalt pebbles keep normal relief; smooth wet puddles flatten into mirrors!
-            N = perturbNormal(N, vWorldPos, rUv, nrm, mix(0.75, 0.12, puddle));
-            roughness = mix(pbr.r, 0.08, puddle);
+            if (localZone == 5) {
+                // BAZAAR: Cobblestone-blended warm market avenue
+                vec2 cUv = vec2(vWorldPos.x * 0.62, wz * 0.38);
+                vec3 cob = texture(uSideAlbedoTex, cUv).rgb * vec3(1.06, 0.86, 0.64);
+                baseColor = mix(alb * 0.95, cob, 0.52);
+                N = perturbNormal(N, vWorldPos, cUv, texture(uSideNormalTex, cUv).rgb, 0.78);
+                roughness = mix(pbr.r, 0.16, uRain * 0.65);
+            } else if (localZone == 2) {
+                // TUNNEL: Darker concrete-asphalt with subtle overhead LED reflection strips
+                baseColor = alb * vec3(0.68, 0.74, 0.82);
+                N = perturbNormal(N, vWorldPos, rUv, nrm, 0.62);
+                float ledBand = smoothstep(0.14, 0.0, abs(fract(wz * 0.18) - 0.5)) * smoothstep(0.55, 0.0, ax);
+                emissive += vec3(0.42, 0.78, 0.96) * ledBand * 0.24;
+                roughness = mix(pbr.r * 0.82, 0.10, uRain * 0.65);
+            } else {
+                baseColor = alb * mix(vec3(0.92), uAsphaltColor * 2.1, 0.18);
+                float puddle = smoothstep(0.62, 0.36, pbr.r) * uRain;
+                // Raised asphalt pebbles keep normal relief; smooth wet puddles flatten into mirrors!
+                N = perturbNormal(N, vWorldPos, rUv, nrm, mix(0.75, 0.12, puddle));
+                roughness = mix(pbr.r, 0.08, puddle);
+                if (puddle > 0.02) {
+                    vec3 reflCol = mix(uFogColor, vec3(0.18, 0.26, 0.38), uBlackout);
+                    baseColor = mix(baseColor, reflCol, puddle * 0.42);
+                }
+            }
             ao = pbr.b;
 
             // Painted dashed lane dividers (let slight asphalt texture bleed through!)
             float onDivider = smoothstep(0.032, 0.015, abs(ax - 0.34));
             float dash = step(0.42, fract(wz * 0.22));
-            float paintMask = onDivider * dash * 0.88;
+            float paintMask = onDivider * dash * (localZone == 5 ? 0.45 : 0.88);
             baseColor = mix(baseColor, uLaneColor * (0.78 + 0.35 * alb.r), paintMask);
 
             // Pedestrian zebra crosswalk painted on real asphalt!
-            float cwCycle = fract(wz * 0.036);
-            if (cwCycle < 0.062 && ax < 0.90) {
-                float stripe = step(0.44, fract((vWorldPos.x + 1.0) * 4.2));
-                baseColor = mix(baseColor, vec3(0.92, 0.94, 0.96) * (0.80 + 0.30 * alb.r), stripe * 0.82);
-            }
-
-            // Mirror-like sky reflection tint inside wet asphalt puddles during Rain Storm!
-            if (puddle > 0.02) {
-                vec3 reflCol = mix(uFogColor, vec3(0.18, 0.26, 0.38), uBlackout);
-                baseColor = mix(baseColor, reflCol, puddle * 0.42);
+            if (localZone == 0 || localZone == 4) {
+                float cwCycle = fract(wz * 0.036);
+                if (cwCycle < 0.062 && ax < 0.90) {
+                    float stripe = step(0.44, fract((vWorldPos.x + 1.0) * 4.2));
+                    baseColor = mix(baseColor, vec3(0.92, 0.94, 0.96) * (0.80 + 0.30 * alb.r), stripe * 0.82);
+                }
             }
         }
 
-        // Warm streetlight pools along left & right curbs
-        float lampCycle = abs(fract(wz * 0.092) - 0.5) * 2.0;
-        float lampPool = smoothstep(0.55, 0.0, lampCycle) * smoothstep(0.55, 1.18, ax) * smoothstep(1.85, 1.18, ax);
-        emissive += uWindowLitColor * lampPool * mix(0.16, 0.58, max(uBlackout, uRain * 0.6));
+        // Crisp metallic expansion-joint / threshold strip right at a zone transition seam!
+        if (uZoneCurrent != uZoneNext && abs(vWorldPos.z - uZoneSplitZ) < 0.14 && ax <= 1.35) {
+            baseColor = vec3(0.62, 0.68, 0.74);
+            emissive += vec3(0.98, 0.78, 0.24) * 0.35;
+            roughness = 0.25;
+            metallic = 0.80;
+        }
+
+        // Warm streetlight pools along left & right curbs (except open water)
+        if ((localZone != 1 || ax < 1.35) && (localZone != 3 || ax < 3.90)) {
+            float lampCycle = abs(fract(wz * 0.092) - 0.5) * 2.0;
+            float lampPool = smoothstep(0.55, 0.0, lampCycle) * smoothstep(0.55, 1.18, ax) * smoothstep(1.85, 1.18, ax);
+            vec3 poolCol = (localZone == 5) ? vec3(1.0, 0.76, 0.36) : uWindowLitColor;
+            emissive += poolCol * lampPool * mix(0.16, 0.58, max(uBlackout, uRain * 0.6));
+        }
 
         // Glowing Hover-Craft under-chassis repulsor light directly beneath the craft
         float dCraft = length(vec2(vWorldPos.x - uPlayerPos.x, vWorldPos.z - uPlayerPos.z));
@@ -278,7 +386,7 @@ void main() {
             float spread = 0.24 + ahead * 0.105;
             float lateral = abs(vWorldPos.x - uPlayerPos.x);
             float cone = smoothstep(spread, 0.0, lateral) * smoothstep(16.5, 0.5, ahead);
-            float beamBoost = mix(0.24, 1.18, max(uBlackout, uRain * 0.55));
+            float beamBoost = mix(0.24, 1.18, max(uBlackout, max(uRain * 0.55, localZone == 2 ? 0.85 : 0.0)));
             emissive += vec3(0.95, 0.98, 1.0) * cone * beamBoost * (0.65 + 0.35 * max(dot(N, vec3(0.0, 0.5, 0.86)), 0.0));
         }
     } else if (uMatType == 4 && uUseTextures > 0) {

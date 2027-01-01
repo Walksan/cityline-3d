@@ -8,6 +8,7 @@ import com.cityline.game.engine.GameEngine
 import com.cityline.game.engine.PerspectiveProjector
 import com.cityline.game.model.GamePhase
 import com.cityline.game.model.HudSnapshot
+import com.cityline.game.model.ObstacleKind
 import com.cityline.game.model.ProjectedGateSign
 import java.nio.ByteBuffer
 import javax.microedition.khronos.egl.EGLConfig
@@ -15,7 +16,7 @@ import javax.microedition.khronos.opengles.GL10
 
 /**
  * Zero-allocation Kotlin-to-C++20 GL renderer adapter.
- * Uploads all 24 1024x1024 PBR textures (Albedo + Normal + Roughness/Emissive/AO)
+ * Uploads all 30 1024x1024 PBR textures (Albedo + Normal + Roughness/Emissive/AO)
  * directly to C++ OpenGL ES 3.0 VRAM on surface creation and streams live frame state
  * to libcityline_native.so at 60-120fps.
  */
@@ -27,9 +28,9 @@ class City3DRenderer(
 
     private var nativeHandle: Long = 0L
 
-    private val headerBuf = FloatArray(42)
+    private val headerBuf = FloatArray(46)
     private val paletteBuf = IntArray(26)
-    private val buildingsBuf = FloatArray(64 * 7)
+    private val buildingsBuf = FloatArray(64 * 9)
     private val propsBuf = FloatArray(64 * 3)
     private val obstaclesBuf = FloatArray(48 * 9)
     private val coinsBuf = FloatArray(96 * 5)
@@ -61,14 +62,16 @@ class City3DRenderer(
 
     private fun uploadAllPbrTextures() {
         val slotNames = arrayOf(
-            "asphalt",
-            "sidewalk",
-            "bldg_istanbul",
-            "bldg_tokyo",
-            "bldg_paris",
-            "bldg_newyork",
-            "bldg_cairo",
-            "craft_hull"
+            "asphalt",       // 0
+            "sidewalk",      // 1
+            "bldg_istanbul", // 2
+            "bldg_tokyo",    // 3
+            "bldg_paris",    // 4
+            "bldg_newyork",  // 5
+            "bldg_cairo",    // 6
+            "bldg_london",   // 7
+            "bldg_dubai",    // 8
+            "craft_hull"     // 9
         )
         val suffixes = arrayOf("albedo", "normal", "pbr")
         val opts = BitmapFactory.Options().apply {
@@ -197,7 +200,11 @@ class City3DRenderer(
         headerBuf[38] = boss.z
         headerBuf[39] = boss.lockTimer
         headerBuf[40] = boss.targetLaneX
-        headerBuf[41] = 0f
+        headerBuf[41] = engine.currentZone.ordinal.toFloat()
+        headerBuf[42] = engine.spawningZone.ordinal.toFloat()
+        headerBuf[43] = engine.zoneTransitionZ
+        headerBuf[44] = 0f
+        headerBuf[45] = 0f
 
         paletteBuf[0] = pal.skyTop
         paletteBuf[1] = pal.skyMid
@@ -229,7 +236,7 @@ class City3DRenderer(
         var bCount = 0
         for (b in engine.buildings) {
             if (bCount >= 64) break
-            val off = bCount * 7
+            val off = bCount * 9
             buildingsBuf[off] = b.x
             buildingsBuf[off + 1] = b.z
             buildingsBuf[off + 2] = b.width
@@ -237,6 +244,8 @@ class City3DRenderer(
             buildingsBuf[off + 4] = b.depth
             buildingsBuf[off + 5] = b.wallVariant.toFloat()
             buildingsBuf[off + 6] = if (b.hasAwning) 1f else 0f
+            buildingsBuf[off + 7] = b.zone.ordinal.toFloat()
+            buildingsBuf[off + 8] = b.archetype.toFloat()
             bCount++
         }
 
@@ -246,7 +255,7 @@ class City3DRenderer(
             val off = pCount * 3
             propsBuf[off] = prop.x
             propsBuf[off + 1] = prop.z
-            propsBuf[off + 2] = if (prop.isTree) 1f else 0f
+            propsBuf[off + 2] = prop.propKind.toFloat()
             pCount++
         }
 
@@ -262,7 +271,11 @@ class City3DRenderer(
             obstaclesBuf[off + 5] = o.bottomClearance
             obstaclesBuf[off + 6] = o.depth
             obstaclesBuf[off + 7] = o.colorVariant.toFloat()
-            obstaclesBuf[off + 8] = 0f
+            obstaclesBuf[off + 8] = when (o.kind) {
+                ObstacleKind.WRECKING_BALL -> o.baseX
+                ObstacleKind.STEAM_VENT, ObstacleKind.RAIL_CROSSING -> o.activeState
+                else -> 0f
+            }
             oCount++
         }
 

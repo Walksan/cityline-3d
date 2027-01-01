@@ -1,7 +1,7 @@
 package com.cityline.game.model
 
 /**
- * Five iconic world-tour cities with bespoke architecture, lighting,
+ * Seven iconic world-tour cities with bespoke architecture, lighting,
  * landmarks, and street atmosphere.
  */
 enum class CityId(val code: String) {
@@ -9,7 +9,9 @@ enum class CityId(val code: String) {
     TOKYO("TYO"),
     PARIS("PAR"),
     NEW_YORK("NYC"),
-    CAIRO("CAI")
+    CAIRO("CAI"),
+    LONDON("LON"),
+    DUBAI("DXB")
 }
 
 data class CityPalette(
@@ -181,7 +183,63 @@ object Cities {
         uiAccent = 0xFF1F8A9C.toInt()
     )
 
-    val ALL = listOf(ISTANBUL, TOKYO, PARIS, NEW_YORK, CAIRO)
+    val LONDON = CityPalette(
+        id = CityId.LONDON,
+        skyTop = 0xFF2B4362.toInt(),
+        skyMid = 0xFF8C7A85.toInt(),
+        skyHorizon = 0xFFDFC7AE.toInt(),
+        sunColor = 0xFFFFF0D4.toInt(),
+        sunGlow = 0x55E5B88B.toInt(),
+        skylineFar = 0xFF5A6577.toInt(),
+        skylineNear = 0xFF394252.toInt(),
+        buildingWallA = 0xFFB65347.toInt(), // Victorian red brick
+        buildingWallB = 0xFFD9CFC1.toInt(), // Portland limestone
+        buildingSideShade = 0xFF4A4244.toInt(),
+        buildingRoof = 0xFF364252.toInt(), // Dark slate roof
+        windowLit = 0xFFFFE49E.toInt(),
+        windowDark = 0xFF2B3440.toInt(),
+        awningAccent = 0xFFC81D25.toInt(), // Royal crimson awning
+        sidewalk = 0xFFB8B2AA.toInt(),
+        curb = 0xFFE6E1D9.toInt(),
+        asphaltBase = 0xFF31363E.toInt(),
+        asphaltAlt = 0xFF3B414B.toInt(),
+        laneMarking = 0xFFF4F1E8.toInt(),
+        vehicleBodyA = 0xFFD62828.toInt(), // Classic London double-decker crimson
+        vehicleBodyB = 0xFF232A34.toInt(), // London black cab charcoal
+        barricadeYellow = 0xFFFFB703.toInt(),
+        gantrySteel = 0xFF2D3846.toInt(),
+        uiAccent = 0xFFC81D25.toInt()
+    )
+
+    val DUBAI = CityPalette(
+        id = CityId.DUBAI,
+        skyTop = 0xFF145C8E.toInt(),
+        skyMid = 0xFF4CA8C9.toInt(),
+        skyHorizon = 0xFFF9E0A8.toInt(),
+        sunColor = 0xFFFFF8E2.toInt(),
+        sunGlow = 0x66FFD880.toInt(),
+        skylineFar = 0xFF5C8AA6.toInt(),
+        skylineNear = 0xFF38607C.toInt(),
+        buildingWallA = 0xFF5FA8C4.toInt(), // Reflective sapphire-turquoise glass
+        buildingWallB = 0xFFE2C68C.toInt(), // Champagne gold facade
+        buildingSideShade = 0xFF2F5368.toInt(),
+        buildingRoof = 0xFFC9A24B.toInt(), // Brushed gold crown
+        windowLit = 0xFFD6F7FF.toInt(),
+        windowDark = 0xFF1C384B.toInt(),
+        awningAccent = 0xFF0096C7.toInt(),
+        sidewalk = 0xFFD6CBB8.toInt(),
+        curb = 0xFFF5EFE2.toInt(),
+        asphaltBase = 0xFF383E46.toInt(),
+        asphaltAlt = 0xFF434A54.toInt(),
+        laneMarking = 0xFFFFDC7A.toInt(),
+        vehicleBodyA = 0xFFF4F7FA.toInt(), // Pearl white supercar/cab
+        vehicleBodyB = 0xFFE0A93B.toInt(), // Desert gold trim
+        barricadeYellow = 0xFFFFB703.toInt(),
+        gantrySteel = 0xFF294358.toInt(),
+        uiAccent = 0xFF0096C7.toInt()
+    )
+
+    val ALL = listOf(ISTANBUL, TOKYO, PARIS, NEW_YORK, CAIRO, LONDON, DUBAI)
 
     fun byIndex(index: Int): CityPalette = ALL[Math.floorMod(index, ALL.size)]
 

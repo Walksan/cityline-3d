@@ -166,6 +166,7 @@ class MainActivity : ComponentActivity() {
                 GameEvent.JUMP, GameEvent.SLIDE, GameEvent.PUZZLE_TAP -> vibrate(12L, 65)
                 GameEvent.CLOSE_CALL, GameEvent.POWERUP_COLLECTED, GameEvent.RANDOM_EVENT_START,
                 GameEvent.RAMP_LAUNCH, GameEvent.SKY_RING_PASSED -> vibrate(18L, 110)
+                GameEvent.ZONE_CHANGED -> vibrate(18L, 105)
                 GameEvent.PUZZLE_SUCCESS, GameEvent.CITY_TRANSITION,
                 GameEvent.MISSION_SET_COMPLETE, GameEvent.RANDOM_EVENT_CLEAR,
                 GameEvent.BOSS_ESCAPED, GameEvent.ACHIEVEMENT_CLAIMED -> vibrate(28L, 155)

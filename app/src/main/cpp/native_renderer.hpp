@@ -20,14 +20,16 @@ namespace cityline {
 
 /**
  * Native C++20 Multi-Pass OpenGL ES 3.0 PBR Engine:
- * - 8 Full 1024x1024 PBR Material Sets (24 textures: Albedo + Normal + Roughness/Emissive/AO)
+ * - 10 Full 1024x1024 PBR Material Sets (30 textures: Albedo + Normal + Roughness/Emissive/AO)
+ * - 6 Seamless District Zones + 7 Building Archetypes + 11 Obstacle Types
  * - Hardware Trilinear Mipmaps + Anisotropic Filtering (up to 8x)
  * - Offscreen HDR Scene FBO + Ping-Pong Gaussian Bloom + ACES Filmic Composite + Speed Warp
  * - 600-particle zero-GC C++ physics pool
  */
 class NativeCityRenderer {
 public:
-    static constexpr int kTexSlots = 8; // 0=asphalt, 1=sidewalk, 2..6=5 cities, 7=craft_hull
+    static constexpr int kTexSlots = 10; // 0=asphalt, 1=sidewalk, 2..8=7 cities, 9=craft_hull
+    static constexpr int kCraftHullSlot = 9;
 
     void onSurfaceCreated() {
         glEnable(GL_DEPTH_TEST);
@@ -146,7 +148,7 @@ public:
         const int   hasTurbo         = static_cast<int>(header[12]);
         const float invulnTimer      = header[13];
         const int   craftStyle       = std::clamp(static_cast<int>(header[14]), 0, 3);
-        const int   cityId           = std::clamp(static_cast<int>(header[15]), 0, 4);
+        const int   cityId           = std::clamp(static_cast<int>(header[15]), 0, 6);
         const int   quality          = std::clamp(static_cast<int>(header[16]), 0, 2);
         const int   cameraMode       = std::clamp(static_cast<int>(header[17]), 0, 2);
         const float rainIntensity    = header[18];
@@ -172,6 +174,9 @@ public:
         const float bossZ            = header[38];
         const float bossLockTimer    = header[39];
         const float bossTargetLaneX  = header[40];
+        const int   zoneCurrent      = std::clamp(static_cast<int>(header[41]), 0, 5);
+        const int   zoneNext         = std::clamp(static_cast<int>(header[42]), 0, 5);
+        const float zoneTransZ       = header[43];
 
         const int   thrusterHex      = palette[24];
         const int   hangarThrustHex  = palette[25];
@@ -265,10 +270,17 @@ public:
         if (hangarActive > 0) {
             glUniform3f(uPlayerPos_, 0.0f, 0.46f, -3.20f);
             setUniformColor3(uThrusterColor_, hangarThrustHex);
+            glUniform1i(uZoneCurrent_, 0);
+            glUniform1i(uZoneNext_, 0);
+            glUniform1f(uZoneSplitZ_, -999.0f);
         } else {
             glUniform3f(uPlayerPos_, playerX, playerY, -playerZ);
             setUniformColor3(uThrusterColor_, hasTurbo > 0 ? 0xFFFF9F1C : thrusterHex);
+            glUniform1i(uZoneCurrent_, zoneCurrent);
+            glUniform1i(uZoneNext_, zoneNext);
+            glUniform1f(uZoneSplitZ_, -zoneTransZ);
         }
+        glUniform1f(uWorldTime_, worldTime);
         setUniformColor3(uWinLit_, palette[10]);
         setUniformColor3(uAsphalt_, palette[15]);
         setUniformColor3(uSidewalk_, palette[13]);
@@ -285,51 +297,90 @@ public:
         bindPrimaryPbrSlot(cityTexSlot);
         drawLandmark(cityId, palette, worldTime);
 
-        // 6. 3D Textured Photorealistic City Buildings (Active City's Facade PBR Set!)
-        int bStep = (quality == 0) ? 2 : 1;
-        for (int i = 0; i < bCount; i += bStep) {
-            const float* b = buildings + i * 7;
+        // 6. 6 Seamless District Zones + 7 Distinct 3D Building Archetypes!
+        for (int i = 0; i < bCount; ++i) {
+            const float* b = buildings + i * 9;
             float bx = b[0], bz = b[1], bw = b[2], bh = b[3], bd = b[4];
             int variant = static_cast<int>(b[5]);
             int hasAwning = static_cast<int>(b[6]);
-            if (bz < -3.0f || bz > 86.0f) continue;
+            int bZone = std::clamp(static_cast<int>(b[7]), 0, 5);
+            int arch = static_cast<int>(b[8]);
+            if (bz < -3.5f || bz > 88.0f) continue;
 
-            int wallCol = (variant == 0) ? palette[6] : palette[7];
-            drawMesh(meshes_.unitBox, trsBox(bx, 0.0f, -bz, bw, bh, bd), 1, wallCol);
-            drawMesh(meshes_.unitBox, trsBox(bx, bh, -bz, bw * 1.04f, 0.14f, bd * 1.02f), 0, palette[9]);
+            // Keep Bridge & Tunnel structural segments intact even on Low quality
+            if (quality == 0 && bZone != 1 && bZone != 2 && (i % 2 != 0)) continue;
 
-            if (quality >= 1 && hasAwning > 0 && bz < 58.0f) {
-                float sideIn = (bx < 0.0f) ? (bx + bw * 0.5f + 0.13f) : (bx - bw * 0.5f - 0.13f);
-                drawMesh(meshes_.unitBox, trsBox(sideIn, 0.58f, -bz, 0.25f, 0.10f, bd * 0.72f), 0, palette[12]);
-                if (quality == 2 && (cityId == 1 || cityId == 3 || blackout > 0.3f)) {
-                    drawMesh(meshes_.unitBox, trsBox(sideIn, 0.70f, -bz, 0.04f, 0.08f, bd * 0.55f), 3, palette[10]);
-                }
+            switch (bZone) {
+                case 1:
+                    drawBridgeSegment(bx, bz, bd, arch, palette, quality, worldTime);
+                    break;
+                case 2:
+                    drawTunnelSegment(bx, bz, bd, arch, palette, quality, blackout, worldTime);
+                    break;
+                case 3:
+                    drawHarborSegment(bx, bz, bw, bh, bd, variant, arch, palette, quality, worldTime);
+                    break;
+                case 4:
+                    drawParkSegment(bx, bz, bw, bh, bd, arch, cityId, palette, quality);
+                    break;
+                case 5:
+                    drawBazaarSegment(bx, bz, bw, bh, bd, variant, arch, palette, quality, worldTime);
+                    break;
+                default:
+                    drawDowntownBuilding(bx, bz, bw, bh, bd, variant, hasAwning, arch, cityId, palette, quality, blackout, worldTime);
+                    break;
             }
         }
 
-        // 7. 3D Streetlamps & Trees
+        // 7. Zone-Specific 3D Street Props (lamps, oaks, pines, harbor bollards, bazaar lanterns, bridge masts)
         if (quality >= 1) {
             for (int i = 0; i < pCount; ++i) {
                 const float* p = props + i * 3;
                 float px = p[0], pz = p[1];
-                int isTree = static_cast<int>(p[2]);
-                if (pz < 0.5f || pz > 68.0f) continue;
-                if (isTree > 0) {
-                    drawMesh(meshes_.cylinder, trsBox(px, 0.0f, -pz, 0.11f, 0.85f, 0.11f), 0, 0xFF6B4F3B);
-                    int leafCol = (cityId == 4) ? 0xFF5A8F4A : 0xFF3E8E5A;
-                    drawMesh(meshes_.octaSphere, trsBox(px, 1.06f, -pz, 0.56f, 0.60f, 0.56f), 0, leafCol);
+                int propKind = static_cast<int>(p[2]);
+                if (pz < 0.5f || pz > 68.0f || propKind == 6) continue;
+                float glZ = -pz;
+                float inward = (px < 0.0f) ? 1.0f : -1.0f;
+
+                if (propKind == 1) {
+                    // Oak tree
+                    drawMesh(meshes_.cylinder, trsBox(px, 0.0f, glZ, 0.11f, 0.85f, 0.11f), 0, 0xFF6B4F3B);
+                    int leafCol = (cityId == 4 || cityId == 6) ? 0xFF5A8F4A : 0xFF3E8E5A;
+                    drawMesh(meshes_.octaSphere, trsBox(px, 1.06f, glZ, 0.58f, 0.62f, 0.58f), 0, leafCol);
+                } else if (propKind == 2) {
+                    // Multi-tier pine tree
+                    drawMesh(meshes_.cylinder, trsBox(px, 0.0f, glZ, 0.10f, 0.65f, 0.10f), 0, 0xFF5B3F2E);
+                    drawMesh(meshes_.pyramid, trsBox(px, 0.55f, glZ, 0.62f, 0.78f, 0.62f), 0, 0xFF286646);
+                    drawMesh(meshes_.pyramid, trsBox(px, 1.05f, glZ, 0.44f, 0.68f, 0.44f), 0, 0xFF327C55);
+                } else if (propKind == 3) {
+                    // Harbor heavy bollard + industrial floodlight mast
+                    drawMesh(meshes_.cylinder, trsBox(px, 0.0f, glZ, 0.18f, 0.40f, 0.18f), 0, 0xFF3E4A56);
+                    drawMesh(meshes_.cylinder, trsBox(px, 0.36f, glZ, 0.22f, 0.08f, 0.22f), 0, 0xFFE9A825);
+                    if (i % 2 == 0) {
+                        drawMesh(meshes_.cylinder, trsBox(px, 0.0f, glZ + 0.4f, 0.06f, 2.05f, 0.06f), 0, 0xFF2B3540);
+                        drawMesh(meshes_.unitBox, trsBox(px + inward * 0.12f, 2.00f, glZ + 0.4f, 0.28f, 0.10f, 0.18f), 3, 0xFFFFF3C8);
+                    }
+                } else if (propKind == 4) {
+                    // Bazaar warm lantern post
+                    drawMesh(meshes_.cylinder, trsBox(px, 0.0f, glZ, 0.06f, 1.62f, 0.06f), 0, 0xFF4A3628);
+                    drawMesh(meshes_.unitBox, trsBox(px + inward * 0.14f, 1.58f, glZ, 0.30f, 0.05f, 0.05f), 0, 0xFF4A3628);
+                    drawMesh(meshes_.octaSphere, trsBox(px + inward * 0.25f, 1.44f, glZ, 0.18f, 0.22f, 0.18f), 3, 0xFFFFB740);
+                } else if (propKind == 5) {
+                    // Sleek steel bridge mast lamp
+                    drawMesh(meshes_.cylinder, trsBox(px, 0.0f, glZ, 0.05f, 1.95f, 0.05f), 0, 0xFF3D4A59);
+                    drawMesh(meshes_.unitBox, trsBox(px + inward * 0.18f, 1.92f, glZ, 0.36f, 0.05f, 0.07f), 0, 0xFF3D4A59);
+                    drawMesh(meshes_.octaSphere, trsBox(px + inward * 0.32f, 1.86f, glZ, 0.14f, 0.09f, 0.14f), 3, 0xFFE6F4FF);
                 } else {
-                    drawMesh(meshes_.cylinder, trsBox(px, 0.0f, -pz, 0.06f, 1.66f, 0.06f), 0, palette[21]);
-                    float armX = px + ((px < 0.0f) ? 0.16f : -0.16f);
-                    drawMesh(meshes_.unitBox, trsBox(armX, 1.62f, -pz, 0.34f, 0.05f, 0.05f), 0, palette[21]);
-                    float bulbX = px + ((px < 0.0f) ? 0.28f : -0.28f);
-                    drawMesh(meshes_.octaSphere, trsBox(bulbX, 1.56f, -pz, 0.13f, 0.10f, 0.13f), 3, palette[10]);
+                    // Classic downtown streetlamp
+                    drawMesh(meshes_.cylinder, trsBox(px, 0.0f, glZ, 0.06f, 1.66f, 0.06f), 0, palette[21]);
+                    drawMesh(meshes_.unitBox, trsBox(px + inward * 0.16f, 1.62f, glZ, 0.34f, 0.05f, 0.05f), 0, palette[21]);
+                    drawMesh(meshes_.octaSphere, trsBox(px + inward * 0.28f, 1.56f, glZ, 0.13f, 0.10f, 0.13f), 3, palette[10]);
                 }
             }
         }
 
-        // 8. Bind Aerospace Titanium & Carbon-Fiber Hull PBR Set (Slot 7)
-        bindPrimaryPbrSlot(7);
+        // 8. Bind Aerospace Titanium & Carbon-Fiber Hull PBR Set (Slot 9)
+        bindPrimaryPbrSlot(kCraftHullSlot);
 
         for (int i = 0; i < 9; ++i) outGateProj[i] = -1.0f;
 
@@ -350,12 +401,14 @@ public:
                 drawMesh(meshes_.unitBox, trsBox(rx, rh + 0.02f, glZ - rl * 0.48f, hw * 1.85f, 0.06f, 0.12f), 3, stripCol);
             }
 
-            // 8b. 3D Vehicles, Barricades, Overheads & Boss Laser Mines
+            // 8b. All 11 Obstacle Types (Vehicles, Barricades, Overheads, Boss Mines, Double-Decker, Wrecking Ball, Steam, Containers, Cones, Rail Crossing)
+            static constexpr uint32_t kContCols[4] = {0xFFC83E37u, 0xFF1D6F8Au, 0xFFD98A2Bu, 0xFF2B4C6Fu};
             for (int i = 0; i < oCount; ++i) {
                 const float* o = obstacles + i * 9;
                 int kind = static_cast<int>(o[0]);
                 float ox = o[1], oz = -o[2], hw = o[3], oh = o[4], bottomClear = o[5], od = o[6];
                 int colorVar = static_cast<int>(o[7]);
+                float extra = o[8];
                 if (o[2] < -2.0f || o[2] > 84.0f) continue;
 
                 if (kind == 0 || kind == 3) {
@@ -380,6 +433,128 @@ public:
                     Mat4 ringM = mul(Mat4::translate(ox, 0.04f, oz),
                                  mul(Mat4::rotateX(90.0f), Mat4::scale(hw * 1.25f * pulse, hw * 1.25f * pulse, 0.22f)));
                     drawMesh(meshes_.ringTorus, ringM, 3, 0xCCFF2A3C);
+                } else if (kind == 5) {
+                    // DOUBLE_DECKER_BUS: tall two-story transit bus with panoramic window bands
+                    int bCol = (colorVar == 0) ? static_cast<int>(0xFFD62828u) : palette[19];
+                    float w = hw * 2.0f;
+                    drawMesh(meshes_.octaSphere, trsBox(ox, 0.015f, oz, w * 1.15f, 0.01f, od * 1.06f), 3, 0x77000000);
+                    drawMesh(meshes_.unitBox, trsBox(ox, 0.08f, oz, w, oh - 0.08f, od), 4, bCol);
+                    // White divider trim between lower & upper decks
+                    drawMesh(meshes_.unitBox, trsBox(ox, oh * 0.48f, oz, w * 1.03f, 0.08f, od * 1.02f), 0, 0xFFF4F6FA);
+                    // Tinted lower & upper panoramic window wraps
+                    drawMesh(meshes_.unitBox, trsBox(ox, oh * 0.26f, oz, w * 1.02f, oh * 0.16f, od * 0.88f), 0, 0xFF182638);
+                    drawMesh(meshes_.unitBox, trsBox(ox, oh * 0.65f, oz, w * 1.02f, oh * 0.22f, od * 0.90f), 0, 0xFF182638);
+                    // Front illuminated window panes & destination LED sign
+                    float fz = oz + od * 0.51f;
+                    drawMesh(meshes_.unitBox, trsBox(ox, oh * 0.68f, fz, w * 0.82f, oh * 0.14f, 0.04f), 3, 0xFFFFE5A8);
+                    drawMesh(meshes_.unitBox, trsBox(ox, oh * 0.51f, fz, w * 0.60f, 0.07f, 0.04f), 3, 0xFFFFB703);
+                    drawMesh(meshes_.unitBox, trsBox(ox - hw * 0.65f, 0.26f, fz, 0.10f, 0.08f, 0.04f), 3, 0xFFFFF6C8);
+                    drawMesh(meshes_.unitBox, trsBox(ox + hw * 0.65f, 0.26f, fz, 0.10f, 0.08f, 0.04f), 3, 0xFFFFF6C8);
+                    // Rooftop AC pods
+                    drawMesh(meshes_.unitBox, trsBox(ox, oh, oz - od * 0.18f, w * 0.55f, 0.10f, 0.45f), 0, 0xFFD9DEE6);
+                    drawMesh(meshes_.unitBox, trsBox(ox, oh, oz + od * 0.22f, w * 0.48f, 0.08f, 0.36f), 0, 0xFFD9DEE6);
+                } else if (kind == 6) {
+                    // WRECKING_BALL: Overhead steel crane gantry + swinging iron cable + spiked iron pendulum ball
+                    float pivotX = extra;
+                    float ballY = bottomClear + (oh - bottomClear) * 0.5f;
+                    // Side crane columns & top beam
+                    drawMesh(meshes_.unitBox, trsBox(-1.18f, 0.0f, oz, 0.16f, 3.85f, 0.22f), 0, 0xFF28323E);
+                    drawMesh(meshes_.unitBox, trsBox(1.18f, 0.0f, oz, 0.16f, 3.85f, 0.22f), 0, 0xFF28323E);
+                    drawMesh(meshes_.unitBox, trsBox(0.0f, 3.62f, oz, 2.52f, 0.24f, 0.26f), 0, 0xFFE9A825);
+                    drawMesh(meshes_.unitBox, trsBox(0.0f, 3.58f, oz + 0.14f, 2.40f, 0.08f, 0.04f), 3, 0xFFFFD43B);
+                    // Pivot hub
+                    drawMesh(meshes_.cylinder, trsBox(pivotX, 3.45f, oz, 0.18f, 0.20f, 0.18f), 4, 0xFF1A222E);
+                    // Aligned swinging steel cable
+                    drawSegment({pivotX, 3.52f, oz}, {ox, ballY + 0.20f, oz}, 0.036f, 0, 0xFF1A2029);
+                    // Shadow beneath swinging ball
+                    drawMesh(meshes_.octaSphere, trsBox(ox, 0.015f, oz, hw * 2.1f, 0.01f, hw * 2.1f), 3, 0x77000000);
+                    // Heavy dark iron ball with glowing amber hazard band
+                    drawMesh(meshes_.octaSphere, trsBox(ox, ballY, oz, hw * 2.15f, (oh - bottomClear) * 0.92f, hw * 2.15f), 4, 0xFF242B36);
+                    Mat4 bandM = mul(Mat4::translate(ox, ballY, oz),
+                                 mul(Mat4::rotateX(90.0f), Mat4::scale(hw * 1.15f, hw * 1.15f, 0.18f)));
+                    drawMesh(meshes_.ringTorus, bandM, 3, 0xFFFF9F1C);
+                } else if (kind == 7) {
+                    // STEAM_VENT: Heavy manhole grate + warning pulse + towering lethal vertical steam jet
+                    float state = extra;
+                    drawMesh(meshes_.cylinder, trsBox(ox, 0.0f, oz, hw * 2.1f, 0.06f, hw * 2.1f), 4, 0xFF2A323D);
+                    if (state > 0.02f && state < 0.55f) {
+                        // Telegraph warning pulse ring (safe to cross!)
+                        float warn = 0.72f + 0.28f * std::sin(worldTime * 22.0f);
+                        Mat4 wRing = mul(Mat4::translate(ox, 0.05f, oz),
+                                     mul(Mat4::rotateX(90.0f), Mat4::scale(hw * 1.2f * warn, hw * 1.2f * warn, 0.18f)));
+                        drawMesh(meshes_.ringTorus, wRing, 3, 0xFFFF9F1C);
+                        float puffY = 0.10f + std::fmod(worldTime * 1.8f, 0.35f);
+                        drawMesh(meshes_.octaSphere, trsBox(ox, puffY, oz, 0.18f, 0.14f, 0.18f), 3, 0xAAFFE5A8);
+                    } else if (state >= 0.55f) {
+                        // Active roaring lethal vertical steam/plasma jet!
+                        float jFlick = 0.90f + 0.18f * std::sin(worldTime * 34.0f + ox * 5.0f);
+                        drawMesh(meshes_.cylinder, trsBox(ox, 0.04f, oz, hw * 1.35f * jFlick, oh, hw * 1.35f * jFlick), 3, 0xCCE0F7FF);
+                        drawMesh(meshes_.cylinder, trsBox(ox, 0.04f, oz, hw * 0.85f, oh * 0.92f, hw * 0.85f), 3, 0xFFFFFFFF);
+                        for (int k = 0; k < 3; ++k) {
+                            float py = std::fmod(worldTime * 3.8f + k * 0.55f, oh);
+                            float ps = 0.28f + (py / oh) * 0.32f;
+                            drawMesh(meshes_.octaSphere, trsBox(ox, py + 0.15f, oz, ps, ps * 0.85f, ps), 3, 0xBBFFFFFF);
+                        }
+                        Mat4 baseRing = mul(Mat4::translate(ox, 0.06f, oz),
+                                        mul(Mat4::rotateX(90.0f), Mat4::scale(hw * 1.25f, hw * 1.25f, 0.22f)));
+                        drawMesh(meshes_.ringTorus, baseRing, 3, 0xFFFF4D5A);
+                    } else {
+                        drawMesh(meshes_.cylinder, trsBox(ox, 0.055f, oz, hw * 1.15f, 0.02f, hw * 1.15f), 0, 0xFF151920);
+                    }
+                } else if (kind == 8) {
+                    // CONTAINER_STACK: Massive corrugated harbor cargo stack
+                    int cCol = static_cast<int>(kContCols[std::clamp(colorVar, 0, 3)]);
+                    float w = hw * 2.0f;
+                    drawMesh(meshes_.octaSphere, trsBox(ox, 0.015f, oz, w * 1.12f, 0.01f, od * 1.06f), 3, 0x77000000);
+                    drawMesh(meshes_.unitBox, trsBox(ox, 0.0f, oz, w, 0.95f, od), 0, cCol);
+                    // Lower hazard bumper stripe
+                    drawMesh(meshes_.unitBox, trsBox(ox, 0.04f, oz + od * 0.51f, w * 0.96f, 0.12f, 0.04f), 3, 0xFFFFB703);
+                    // Corner steel frame posts
+                    for (float sx : {-hw + 0.04f, hw - 0.04f}) {
+                        drawMesh(meshes_.unitBox, trsBox(ox + sx, 0.0f, oz + od * 0.48f, 0.08f, oh, 0.08f), 0, 0xFF202833);
+                    }
+                    // Stacked upper container
+                    int topCol = static_cast<int>(kContCols[(colorVar + 2) & 3]);
+                    float topShift = (colorVar >= 2) ? 0.12f : 0.0f;
+                    drawMesh(meshes_.unitBox, trsBox(ox, 0.96f, oz + topShift, w * 0.96f, oh - 0.96f, od * 0.90f), 0, topCol);
+                } else if (kind == 9) {
+                    // TRAFFIC_CONES: Row of 3 or 4 individual bright safety-orange highway cones
+                    int nCones = (hw > 0.65f) ? 4 : 3;
+                    for (int k = 0; k < nCones; ++k) {
+                        float frac = (nCones == 1) ? 0.5f : static_cast<float>(k) / static_cast<float>(nCones - 1);
+                        float cx = (ox - hw + 0.12f) + frac * (hw * 2.0f - 0.24f);
+                        drawMesh(meshes_.unitBox, trsBox(cx, 0.0f, oz, 0.20f, 0.05f, 0.20f), 0, 0xFF1F242B);
+                        drawMesh(meshes_.pyramid, trsBox(cx, 0.05f, oz, 0.18f, oh - 0.03f, 0.18f), 0, 0xFFFF6B1A);
+                        drawMesh(meshes_.unitBox, trsBox(cx, oh * 0.48f, oz, 0.12f, 0.06f, 0.12f), 3, 0xFFFFF8E8);
+                    }
+                } else if (kind == 10) {
+                    // RAIL_CROSSING: Twin signal posts with alternating red blinkers + hinged red/white boom arms
+                    float closeFrac = std::clamp(extra, 0.0f, 1.0f);
+                    float liftDeg = (1.0f - closeFrac) * 72.0f;
+                    bool blinkA = (std::sin(worldTime * 14.0f) > 0.0f);
+                    for (float side : {-1.0f, 1.0f}) {
+                        float postX = side * 1.04f;
+                        drawMesh(meshes_.unitBox, trsBox(postX, 0.0f, oz, 0.12f, 1.45f, 0.14f), 0, 0xFF28323E);
+                        drawMesh(meshes_.unitBox, trsBox(postX, 0.90f, oz, 0.16f, 0.12f, 0.18f), 0, 0xFFE9A825);
+                        int lCol = ((side < 0.0f) == blinkA) ? 0xFFFF2436 : 0xFF551118;
+                        drawMesh(meshes_.octaSphere, trsBox(postX, 1.38f, oz + 0.09f, 0.18f, 0.18f, 0.12f), 3, lCol);
+                        // Hinged barrier arm rotating down across half the avenue at bottomClear + 0.14
+                        float armLen = 1.02f;
+                        float hingeY = bottomClear + 0.14f;
+                        Mat4 armBase = mul(Mat4::translate(postX, hingeY, oz),
+                                           Mat4::rotateZ(side < 0.0f ? liftDeg : -liftDeg));
+                        float dir = (side < 0.0f) ? 1.0f : -1.0f;
+                        for (int s = 0; s < 4; ++s) {
+                            float segX = dir * (0.12f + s * 0.24f);
+                            int sCol = (s % 2 == 0) ? static_cast<int>(0xFFE63946u) : static_cast<int>(0xFFF8FAFCu);
+                            Mat4 sm = mul(armBase, mul(Mat4::translate(segX, 0.0f, 0.0f), Mat4::scale(0.24f, 0.12f, 0.08f)));
+                            drawMesh(meshes_.unitBox, sm, 0, sCol);
+                        }
+                        Mat4 tipM = mul(armBase, mul(Mat4::translate(dir * armLen, 0.0f, 0.04f), Mat4::scale(0.11f, 0.11f, 0.11f)));
+                        drawMesh(meshes_.octaSphere, tipM, 3, 0xFFFF3848);
+                    }
+                    // High warning strip above skim zone
+                    drawMesh(meshes_.unitBox, trsBox(ox, oh - 0.12f, oz + 0.05f, hw * 1.90f, 0.05f, 0.04f), 3, 0xFFFFD43B);
                 } else {
                     drawMesh(meshes_.unitBox, trsBox(ox - hw + 0.05f, 0.0f, oz, 0.10f, oh, 0.14f), 0, palette[21]);
                     drawMesh(meshes_.unitBox, trsBox(ox + hw - 0.05f, 0.0f, oz, 0.10f, oh, 0.14f), 0, palette[21]);
@@ -522,6 +697,7 @@ private:
     GLint uCamPos_, uSunDir_, uFogColor_, uFogDensity_;
     GLint uRoadScroll_, uRain_, uBlackout_, uPlayerPos_, uThrusterColor_;
     GLint uWinLit_, uAsphalt_, uSidewalk_, uCurb_, uLane_;
+    GLint uZoneCurrent_, uZoneNext_, uZoneSplitZ_, uWorldTime_;
     GLint uExtractScene_, uBlurTex_, uBlurDir_;
     GLint uCompScene_, uCompBloom_, uCompBloomStr_, uCompSpeedWarp_, uCompFlash_;
 
@@ -562,6 +738,10 @@ private:
         uSidewalk_ = glGetUniformLocation(worldProg_, "uSidewalkColor");
         uCurb_ = glGetUniformLocation(worldProg_, "uCurbColor");
         uLane_ = glGetUniformLocation(worldProg_, "uLaneColor");
+        uZoneCurrent_ = glGetUniformLocation(worldProg_, "uZoneCurrent");
+        uZoneNext_ = glGetUniformLocation(worldProg_, "uZoneNext");
+        uZoneSplitZ_ = glGetUniformLocation(worldProg_, "uZoneSplitZ");
+        uWorldTime_ = glGetUniformLocation(worldProg_, "uTime");
 
         uExtractScene_ = glGetUniformLocation(bloomExtractProg_, "uSceneTex");
         uBlurTex_ = glGetUniformLocation(blurProg_, "uTex");
@@ -826,9 +1006,313 @@ private:
         }
     }
 
+    void drawSegment(const Vec3& p0, const Vec3& p1, float thick, int matType, int argb) {
+        Vec3 diff{p1.x - p0.x, p1.y - p0.y, p1.z - p0.z};
+        float len = std::sqrt(diff.x * diff.x + diff.y * diff.y + diff.z * diff.z);
+        if (len < 0.05f) return;
+        Vec3 up{diff.x / len, diff.y / len, diff.z / len};
+        Vec3 ref = (std::abs(up.z) < 0.9f) ? Vec3{0.0f, 0.0f, 1.0f} : Vec3{1.0f, 0.0f, 0.0f};
+        Vec3 side = normalize(cross(ref, up));
+        Vec3 fwd = cross(up, side);
+        Mat4 segM = Mat4::identity();
+        segM.m[0] = side.x * thick; segM.m[1] = side.y * thick; segM.m[2] = side.z * thick; segM.m[3] = 0.0f;
+        segM.m[4] = up.x * len;     segM.m[5] = up.y * len;     segM.m[6] = up.z * len;     segM.m[7] = 0.0f;
+        segM.m[8] = fwd.x * thick;  segM.m[9] = fwd.y * thick;  segM.m[10] = fwd.z * thick; segM.m[11] = 0.0f;
+        segM.m[12] = p0.x;          segM.m[13] = p0.y;          segM.m[14] = p0.z;          segM.m[15] = 1.0f;
+        drawMesh(meshes_.cylinder, segM, matType, argb);
+    }
+
+    void drawDowntownBuilding(
+        float bx, float bz, float bw, float bh, float bd,
+        int variant, int hasAwning, int arch, int cityId,
+        const int* pal, int quality, float blackout, float time
+    ) {
+        float glZ = -bz;
+        int wallCol = (variant == 0) ? pal[6] : pal[7];
+        int roofCol = pal[9];
+        float sideSign = (bx < 0.0f) ? -1.0f : 1.0f;
+        float sideIn = (bx < 0.0f) ? (bx + bw * 0.5f + 0.13f) : (bx - bw * 0.5f - 0.13f);
+
+        switch (arch) {
+            case 1: {
+                // Art-Deco 3-tier stepped setback tower + spire + blinking aviation beacon
+                float h1 = bh * 0.44f, h2 = bh * 0.34f, h3 = bh * 0.27f;
+                drawMesh(meshes_.unitBox, trsBox(bx, 0.0f, glZ, bw, h1, bd), 1, wallCol);
+                drawMesh(meshes_.unitBox, trsBox(bx, h1, glZ, bw * 1.04f, 0.12f, bd * 1.03f), 0, roofCol);
+                drawMesh(meshes_.unitBox, trsBox(bx, h1, glZ, bw * 0.78f, h2, bd * 0.78f), 1, pal[7]);
+                drawMesh(meshes_.unitBox, trsBox(bx, h1 + h2, glZ, bw * 0.82f, 0.10f, bd * 0.80f), 0, roofCol);
+                drawMesh(meshes_.unitBox, trsBox(bx, h1 + h2, glZ, bw * 0.52f, h3, bd * 0.52f), 1, wallCol);
+                float topY = h1 + h2 + h3;
+                drawMesh(meshes_.pyramid, trsBox(bx, topY, glZ, bw * 0.44f, 0.75f, bd * 0.44f), 0, roofCol);
+                drawMesh(meshes_.cylinder, trsBox(bx, topY + 0.6f, glZ, 0.07f, 1.35f, 0.07f), 0, 0xFF94A3B8);
+                if (std::sin(time * 4.5f + bx) > 0.2f) {
+                    drawMesh(meshes_.octaSphere, trsBox(bx, topY + 1.98f, glZ, 0.14f, 0.14f, 0.14f), 3, 0xFFFF2A3C);
+                }
+                break;
+            }
+            case 2: {
+                // Domed Cultural Pavilion — stone base + cylindrical drum + copper/gold dome + finial
+                drawMesh(meshes_.unitBox, trsBox(bx, 0.0f, glZ, bw, bh * 0.68f, bd), 1, wallCol);
+                drawMesh(meshes_.unitBox, trsBox(bx, bh * 0.68f, glZ, bw * 1.06f, 0.16f, bd * 1.04f), 0, pal[14]);
+                float drumD = std::min(bw, bd) * 0.78f;
+                drawMesh(meshes_.cylinder, trsBox(bx, bh * 0.68f, glZ, drumD, 0.55f, drumD), 1, pal[6]);
+                int domeCol = (cityId == 4 || cityId == 6) ? static_cast<int>(0xFFC9A24Bu)
+                            : (cityId == 0) ? static_cast<int>(0xFF3E7872u)
+                            : roofCol;
+                drawMesh(meshes_.octaSphere, trsBox(bx, bh * 0.68f + 0.55f, glZ, drumD * 0.96f, drumD * 0.85f, drumD * 0.96f), 0, domeCol);
+                drawMesh(meshes_.cylinder, trsBox(bx, bh * 0.68f + 0.55f + drumD * 0.42f, glZ, 0.08f, 0.58f, 0.08f), 3, 0xFFFFD43B);
+                break;
+            }
+            case 3: {
+                // Twin Pitched-Roof Townhouses breaking wide blocks along Z
+                float subD = bd * 0.47f;
+                for (int k = 0; k < 2; ++k) {
+                    float tz = glZ + (k == 0 ? -bd * 0.26f : bd * 0.26f);
+                    float th = bh * (k == 0 ? 0.92f : 1.08f);
+                    int tc = ((variant + k) % 2 == 0) ? pal[6] : pal[7];
+                    drawMesh(meshes_.unitBox, trsBox(bx, 0.0f, tz, bw, th, subD), 1, tc);
+                    drawMesh(meshes_.pyramid, trsBox(bx, th, tz, bw * 1.06f, 0.88f, subD * 1.06f), 0, roofCol);
+                    // Chimney stack
+                    drawMesh(meshes_.unitBox, trsBox(bx + sideSign * bw * 0.24f, th + 0.15f, tz, 0.18f, 0.72f, 0.18f), 0, pal[8]);
+                }
+                break;
+            }
+            case 4: {
+                // Modern Cylindrical Glass Tower + glowing crown band + rooftop helipad ring
+                float podH = 1.05f;
+                drawMesh(meshes_.unitBox, trsBox(bx, 0.0f, glZ, bw * 1.04f, podH, bd * 0.92f), 1, pal[7]);
+                float cylD = std::min(bw, bd) * 0.92f;
+                drawMesh(meshes_.cylinder, trsBox(bx, podH, glZ, cylD, bh - podH, cylD), 1, pal[6]);
+                drawMesh(meshes_.cylinder, trsBox(bx, bh - 0.18f, glZ, cylD * 1.05f, 0.16f, cylD * 1.05f), 3, pal[10]);
+                drawMesh(meshes_.cylinder, trsBox(bx, bh, glZ, cylD * 0.98f, 0.10f, cylD * 0.98f), 0, roofCol);
+                if (quality >= 1) {
+                    Mat4 hRing = mul(Mat4::translate(bx, bh + 0.12f, glZ),
+                                 mul(Mat4::rotateX(90.0f), Mat4::scale(cylD * 0.34f, cylD * 0.34f, 0.10f)));
+                    drawMesh(meshes_.ringTorus, hRing, 3, 0xFFFFD43B);
+                }
+                break;
+            }
+            case 5: {
+                // Open Courtyard Plaza — recessed pavilion leaves a sunny break/alley right beside the curb!
+                float recX = bx + sideSign * 1.15f;
+                drawMesh(meshes_.unitBox, trsBox(recX, 0.0f, glZ, bw * 0.95f, bh, bd * 0.85f), 1, wallCol);
+                drawMesh(meshes_.unitBox, trsBox(recX, bh, glZ, bw, 0.14f, bd * 0.88f), 0, roofCol);
+                // Low planter wall & sunlit courtyard tree right beside the avenue
+                float plazaX = bx - sideSign * (bw * 0.25f);
+                drawMesh(meshes_.unitBox, trsBox(plazaX, 0.0f, glZ, bw * 0.42f, 0.28f, bd * 0.56f), 0, pal[14]);
+                drawMesh(meshes_.cylinder, trsBox(plazaX, 0.28f, glZ, 0.12f, 0.90f, 0.12f), 0, 0xFF6B4F3B);
+                drawMesh(meshes_.octaSphere, trsBox(plazaX, 1.32f, glZ, 0.72f, 0.74f, 0.72f), 0, 0xFF3E8E5A);
+                // Small glowing transit kiosk
+                drawMesh(meshes_.unitBox, trsBox(plazaX, 0.0f, glZ + 1.25f, 0.52f, 0.86f, 0.65f), 0, pal[12]);
+                drawMesh(meshes_.unitBox, trsBox(plazaX, 0.62f, glZ + 1.25f, 0.56f, 0.18f, 0.68f), 3, pal[10]);
+                break;
+            }
+            case 6: {
+                // Skybridge Overpass Tower — left tower casts an illuminated glass bridge high across the road!
+                drawMesh(meshes_.unitBox, trsBox(bx, 0.0f, glZ, bw, bh, bd * 0.92f), 1, wallCol);
+                drawMesh(meshes_.unitBox, trsBox(bx, bh, glZ, bw * 1.04f, 0.14f, bd * 0.95f), 0, roofCol);
+                if (bx < 0.0f && quality >= 1 && bz > 4.0f && bz < 76.0f) {
+                    float bridgeY = 4.65f;
+                    drawMesh(meshes_.unitBox, trsBox(0.0f, bridgeY, glZ, 4.10f, 0.62f, 1.35f), 0, 0xFF1F354C);
+                    drawMesh(meshes_.unitBox, trsBox(0.0f, bridgeY + 0.14f, glZ + 0.69f, 3.80f, 0.34f, 0.04f), 3, pal[10]);
+                    drawMesh(meshes_.unitBox, trsBox(0.0f, bridgeY - 0.04f, glZ, 4.00f, 0.06f, 1.38f), 3, pal[22]);
+                }
+                break;
+            }
+            default: {
+                // Classic Corner Block + cornice ledge + rooftop water tank (or glowing billboard in modern cities)
+                drawMesh(meshes_.unitBox, trsBox(bx, 0.0f, glZ, bw, bh, bd), 1, wallCol);
+                drawMesh(meshes_.unitBox, trsBox(bx, bh, glZ, bw * 1.04f, 0.14f, bd * 1.02f), 0, roofCol);
+                if (quality >= 1 && bz < 62.0f) {
+                    drawMesh(meshes_.unitBox, trsBox(bx + sideSign * 0.15f, bh + 0.14f, glZ - 0.35f, bw * 0.44f, 0.56f, bd * 0.36f), 0, pal[8]);
+                    if (cityId == 1 || cityId == 3 || cityId == 6) {
+                        // Glowing rooftop billboard facing approaching player
+                        drawMesh(meshes_.unitBox, trsBox(bx - sideSign * bw * 0.28f, bh + 0.35f, glZ + bd * 0.36f, 0.88f, 0.52f, 0.08f), 3, variant == 0 ? pal[10] : pal[12]);
+                    } else {
+                        // Rooftop wooden/steel water tank on stilts
+                        drawMesh(meshes_.cylinder, trsBox(bx - sideSign * 0.18f, bh + 0.44f, glZ + 0.55f, 0.46f, 0.54f, 0.46f), 0, 0xFF7B5E42);
+                        drawMesh(meshes_.pyramid, trsBox(bx - sideSign * 0.18f, bh + 0.98f, glZ + 0.55f, 0.52f, 0.26f, 0.52f), 0, roofCol);
+                    }
+                }
+                break;
+            }
+        }
+
+        // Ground-floor awnings & neon trim for street-facing archetypes (not courtyard plaza 5)
+        if (quality >= 1 && hasAwning > 0 && arch != 5 && bz < 58.0f) {
+            drawMesh(meshes_.unitBox, trsBox(sideIn, 0.58f, glZ, 0.25f, 0.10f, bd * 0.72f), 0, pal[12]);
+            if (quality == 2 && (cityId == 1 || cityId == 3 || cityId == 6 || blackout > 0.3f)) {
+                drawMesh(meshes_.unitBox, trsBox(sideIn, 0.70f, glZ, 0.04f, 0.08f, bd * 0.55f), 3, pal[10]);
+            }
+        }
+    }
+
+    void drawBridgeSegment(float bx, float bz, float bd, int arch, const int* pal, int quality, float time) {
+        float glZ = -bz;
+        if (bx < 0.0f) {
+            // Left & right continuous steel deck girders & safety guardrails
+            for (float s : {-1.0f, 1.0f}) {
+                drawMesh(meshes_.unitBox, trsBox(s * 1.32f, 0.0f, glZ, 0.22f, 0.28f, bd), 0, 0xFF2E3A48);
+                drawMesh(meshes_.unitBox, trsBox(s * 1.30f, 0.56f, glZ, 0.10f, 0.08f, bd), 0, 0xFF94A3B8);
+                if (quality >= 1) {
+                    for (float oz : {-bd * 0.32f, 0.0f, bd * 0.32f}) {
+                        drawMesh(meshes_.unitBox, trsBox(s * 1.30f, 0.26f, glZ + oz, 0.06f, 0.32f, 0.06f), 0, 0xFF475569);
+                    }
+                }
+            }
+            // Monumental Suspension H-Pylon Tower + Stay Cables every 4 segments
+            if (arch == 0) {
+                for (float s : {-1.0f, 1.0f}) {
+                    drawMesh(meshes_.unitBox, trsBox(s * 1.56f, 0.0f, glZ, 0.38f, 7.45f, 0.52f), 0, pal[12]);
+                    if (std::sin(time * 3.8f + glZ) > 0.0f) {
+                        drawMesh(meshes_.octaSphere, trsBox(s * 1.56f, 7.58f, glZ, 0.18f, 0.18f, 0.18f), 3, 0xFFFF2A3C);
+                    }
+                    if (quality >= 1) {
+                        drawSegment({s * 1.52f, 7.0f, glZ}, {s * 1.34f, 0.58f, glZ + 4.8f}, 0.045f, 0, 0xFFCBD5E1);
+                        drawSegment({s * 1.52f, 7.0f, glZ}, {s * 1.34f, 0.58f, glZ - 4.8f}, 0.045f, 0, 0xFFCBD5E1);
+                        drawSegment({s * 1.52f, 5.4f, glZ}, {s * 1.34f, 0.58f, glZ + 2.6f}, 0.036f, 0, 0xFFCBD5E1);
+                        drawSegment({s * 1.52f, 5.4f, glZ}, {s * 1.34f, 0.58f, glZ - 2.6f}, 0.036f, 0, 0xFFCBD5E1);
+                    }
+                }
+                // High crossbeam cleanly above camera & ramp arcs
+                drawMesh(meshes_.unitBox, trsBox(0.0f, 4.85f, glZ, 3.45f, 0.42f, 0.44f), 0, pal[12]);
+                drawMesh(meshes_.unitBox, trsBox(0.0f, 6.65f, glZ, 3.45f, 0.34f, 0.38f), 0, pal[12]);
+                drawMesh(meshes_.unitBox, trsBox(0.0f, 4.80f, glZ + 0.24f, 3.20f, 0.08f, 0.04f), 3, 0xFFFFE59E);
+            }
+        }
+    }
+
+    void drawTunnelSegment(float bx, float bz, float bd, int arch, const int* pal, int quality, float blackout, float time) {
+        float glZ = -bz;
+        float wallD = std::max(bd, 5.65f);
+        if (bx < 0.0f) {
+            // Solid enclosing left & right concrete walls + vaulted ceiling slab
+            drawMesh(meshes_.unitBox, trsBox(-1.85f, 0.0f, glZ, 0.58f, 4.55f, wallD), 0, 0xFF28303B);
+            drawMesh(meshes_.unitBox, trsBox(1.85f, 0.0f, glZ, 0.58f, 4.55f, wallD), 0, 0xFF28303B);
+            drawMesh(meshes_.unitBox, trsBox(0.0f, 4.46f, glZ, 4.28f, 0.42f, wallD), 0, 0xFF1F2630);
+            // Structural steel rib arch
+            drawMesh(meshes_.unitBox, trsBox(-1.54f, 0.0f, glZ, 0.14f, 4.40f, 0.36f), 0, 0xFF3E4A59);
+            drawMesh(meshes_.unitBox, trsBox(1.54f, 0.0f, glZ, 0.14f, 4.40f, 0.36f), 0, 0xFF3E4A59);
+            drawMesh(meshes_.unitBox, trsBox(0.0f, 4.30f, glZ, 3.22f, 0.22f, 0.36f), 0, 0xFF3E4A59);
+            // Recessed glowing LED ceiling strip (cyan or warm amber pulse!)
+            int stripCol = (arch == 0) ? static_cast<int>(0xFF38BDF8u) : static_cast<int>(0xFFFFD43Bu);
+            drawMesh(meshes_.unitBox, trsBox(0.0f, 4.24f, glZ, 0.90f, 0.08f, wallD * 0.52f), 3, stripCol);
+            // Side wall safety chevron reflectors
+            if (quality >= 1) {
+                float glow = 0.72f + 0.28f * std::sin(time * 6.0f + bz * 0.2f);
+                int markerCol = (glow > 0.85f || blackout > 0.2f) ? static_cast<int>(0xFFFFB703u) : static_cast<int>(0xFFD98A2Bu);
+                drawMesh(meshes_.unitBox, trsBox(-1.50f, 0.92f, glZ, 0.06f, 0.24f, 0.48f), 3, markerCol);
+                drawMesh(meshes_.unitBox, trsBox(1.50f, 0.92f, glZ, 0.06f, 0.24f, 0.48f), 3, markerCol);
+            }
+        } else if (quality >= 1) {
+            // Right-side ventilation louver box (no ceiling so zero z-fighting!)
+            drawMesh(meshes_.unitBox, trsBox(1.50f, 2.25f, glZ, 0.12f, 0.65f, 1.35f), 0, pal[21]);
+        }
+    }
+
+    void drawHarborSegment(float bx, float bz, float bw, float bh, float bd, int variant, int arch, const int* pal, int quality, float time) {
+        static constexpr uint32_t kContCols[4] = {0xFFC83E37u, 0xFF1D6F8Au, 0xFFD98A2Bu, 0xFF2B4C6Fu};
+        float glZ = -bz;
+        float sideSign = (bx < 0.0f) ? -1.0f : 1.0f;
+
+        if (bx < 0.0f && arch == 0) {
+            // Towering Port Gantry Crane beside the pier
+            float cx = -2.85f;
+            drawMesh(meshes_.unitBox, trsBox(cx - 0.55f, 0.0f, glZ, 0.28f, 6.2f, 0.34f), 0, 0xFFE9A825);
+            drawMesh(meshes_.unitBox, trsBox(cx + 0.55f, 0.0f, glZ, 0.28f, 6.2f, 0.34f), 0, 0xFFE9A825);
+            drawMesh(meshes_.unitBox, trsBox(cx, 5.25f, glZ, 3.85f, 0.34f, 0.42f), 0, 0xFFD62828);
+            drawMesh(meshes_.unitBox, trsBox(cx + 0.9f, 5.60f, glZ, 0.55f, 0.48f, 0.52f), 0, 0xFFF4F6FA);
+            if (std::sin(time * 4.2f) > 0.0f) {
+                drawMesh(meshes_.octaSphere, trsBox(cx, 6.32f, glZ, 0.18f, 0.18f, 0.18f), 3, 0xFFFF2A3C);
+            }
+            if (quality >= 1) {
+                drawSegment({cx, 6.18f, glZ}, {cx + 1.8f, 5.38f, glZ}, 0.045f, 0, 0xFF26303B);
+                drawSegment({cx, 6.18f, glZ}, {cx - 1.6f, 5.38f, glZ}, 0.045f, 0, 0xFF26303B);
+            }
+        } else {
+            // Stacked corrugated shipping containers on concrete dock pier
+            int tiers = 1 + (variant % 3);
+            for (int t = 0; t < tiers; ++t) {
+                int cCol = static_cast<int>(kContCols[(variant + t) & 3]);
+                float tierY = t * 1.02f;
+                drawMesh(meshes_.unitBox, trsBox(bx + sideSign * (t * 0.06f), tierY, glZ, bw * 0.92f, 0.96f, bd * 0.88f), 0, cCol);
+                drawMesh(meshes_.unitBox, trsBox(bx - sideSign * (bw * 0.44f), tierY, glZ + bd * 0.38f, 0.08f, 0.96f, 0.08f), 0, pal[21]);
+            }
+            if (quality >= 2 && arch == 2) {
+                drawMesh(meshes_.unitBox, trsBox(bx, tiers * 1.02f, glZ, 0.55f, 0.25f, 0.85f), 0, pal[8]);
+            }
+        }
+    }
+
+    void drawParkSegment(float bx, float bz, float bw, float bh, float bd, int arch, int cityId, const int* pal, int quality) {
+        float glZ = -bz;
+        float sideSign = (bx < 0.0f) ? -1.0f : 1.0f;
+        int leafCol = (cityId == 4 || cityId == 6) ? static_cast<int>(0xFF5A8F4Au) : static_cast<int>(0xFF3E8E5Au);
+
+        // Low sculpted green hedge edging the stone promenade
+        drawMesh(meshes_.unitBox, trsBox(bx - sideSign * 0.45f, 0.0f, glZ, 0.42f, 0.48f, bd * 0.88f), 0, 0xFF2D6A4F);
+
+        if (arch == 0) {
+            // Stone Park Fountain with glowing turquoise water pool
+            drawMesh(meshes_.cylinder, trsBox(bx + sideSign * 0.45f, 0.0f, glZ, 1.55f, 0.32f, 1.55f), 0, 0xFFE6E1D6);
+            drawMesh(meshes_.cylinder, trsBox(bx + sideSign * 0.45f, 0.30f, glZ, 1.32f, 0.06f, 1.32f), 3, 0xFF38BDF8);
+            drawMesh(meshes_.cylinder, trsBox(bx + sideSign * 0.45f, 0.30f, glZ, 0.28f, 0.95f, 0.28f), 0, 0xFFD9D3C7);
+            drawMesh(meshes_.octaSphere, trsBox(bx + sideSign * 0.45f, 1.35f, glZ, 0.42f, 0.36f, 0.42f), 3, 0xFFB8F0FF);
+        } else if (arch == 1) {
+            // Multi-tier Pine Grove
+            for (float oz : {-1.1f, 0.95f}) {
+                float tx = bx + sideSign * (0.28f + (oz > 0.0f ? 0.35f : 0.0f));
+                drawMesh(meshes_.cylinder, trsBox(tx, 0.0f, glZ + oz, 0.16f, 0.85f, 0.16f), 0, 0xFF5B3F2E);
+                drawMesh(meshes_.pyramid, trsBox(tx, 0.72f, glZ + oz, 1.12f, 1.35f, 1.12f), 0, 0xFF235C41);
+                drawMesh(meshes_.pyramid, trsBox(tx, 1.60f, glZ + oz, 0.78f, 1.15f, 0.78f), 0, 0xFF2D7A52);
+            }
+        } else if (arch == 2) {
+            // Classical white stone park pergola / gazebo
+            drawMesh(meshes_.unitBox, trsBox(bx + sideSign * 0.35f, 0.0f, glZ - 1.1f, 0.18f, 1.95f, 0.18f), 0, 0xFFF2ECE2);
+            drawMesh(meshes_.unitBox, trsBox(bx + sideSign * 0.35f, 0.0f, glZ + 1.1f, 0.18f, 1.95f, 0.18f), 0, 0xFFF2ECE2);
+            drawMesh(meshes_.unitBox, trsBox(bx + sideSign * 0.35f, 1.95f, glZ, 1.05f, 0.22f, 2.55f), 0, 0xFFE6DDD0);
+            if (quality >= 1) {
+                drawMesh(meshes_.octaSphere, trsBox(bx + sideSign * 0.35f, 2.28f, glZ, 0.85f, 0.45f, 1.65f), 0, leafCol);
+            }
+        } else {
+            // Lush Oak Tree cluster
+            drawMesh(meshes_.cylinder, trsBox(bx + sideSign * 0.35f, 0.0f, glZ, 0.20f, 1.25f, 0.20f), 0, 0xFF6B4F3B);
+            drawMesh(meshes_.octaSphere, trsBox(bx + sideSign * 0.35f, 1.85f, glZ, 1.38f, 1.22f, 1.38f), 0, leafCol);
+            drawMesh(meshes_.octaSphere, trsBox(bx + sideSign * 0.85f, 1.45f, glZ + 1.1f, 0.96f, 0.88f, 0.96f), 0, pal[22] == 0 ? leafCol : 0xFF2E7D4E);
+        }
+    }
+
+    void drawBazaarSegment(float bx, float bz, float bw, float bh, float bd, int variant, int arch, const int* pal, int quality, float time) {
+        static constexpr uint32_t kAwningCols[4] = {0xFFD62828u, 0xFF1D8A99u, 0xFFE9A825u, 0xFF2A7B5Fu};
+        float glZ = -bz;
+        float sideIn = (bx < 0.0f) ? (bx + bw * 0.5f + 0.18f) : (bx - bw * 0.5f - 0.18f);
+        int awningCol = static_cast<int>(kAwningCols[std::clamp(variant + arch, 0, 10) & 3]);
+
+        // Low warm vaulted market stall building
+        drawMesh(meshes_.unitBox, trsBox(bx, 0.0f, glZ, bw, bh, bd * 0.90f), 1, (variant % 2 == 0) ? pal[6] : pal[7]);
+        drawMesh(meshes_.unitBox, trsBox(bx, bh, glZ, bw * 1.05f, 0.14f, bd * 0.94f), 0, pal[9]);
+        // Vibrant striped cloth stall canopy
+        drawMesh(meshes_.unitBox, trsBox(sideIn, 1.05f, glZ, 0.52f, 0.12f, bd * 0.82f), 0, awningCol);
+        // Display crates beneath canopy
+        drawMesh(meshes_.unitBox, trsBox(sideIn, 0.0f, glZ - 0.65f, 0.34f, 0.36f, 0.44f), 0, 0xFFB8885A);
+        drawMesh(meshes_.unitBox, trsBox(sideIn, 0.0f, glZ + 0.55f, 0.34f, 0.32f, 0.40f), 0, awningCol);
+
+        // Overhead glowing warm lantern garland strung across the avenue!
+        if (bx < 0.0f && (arch % 2 == 0) && quality >= 1 && bz > 3.0f && bz < 70.0f) {
+            drawSegment({-1.50f, 4.18f, glZ}, {1.50f, 4.18f, glZ}, 0.025f, 0, 0xFF3E2E22);
+            for (int k = 0; k < 5; ++k) {
+                float lx = -1.0f + k * 0.50f;
+                float sway = std::sin(time * 2.5f + k * 1.1f + bz) * 0.04f;
+                int lCol = (k % 2 == 0) ? static_cast<int>(0xFFFFB740u) : static_cast<int>(0xFFFF6B4Au);
+                drawMesh(meshes_.octaSphere, trsBox(lx + sway, 3.96f - std::abs(lx) * 0.10f, glZ, 0.18f, 0.24f, 0.18f), 3, lCol);
+            }
+        }
+    }
+
     void drawLandmark(int cityId, const int* pal, float time) {
         float lz = -78.0f;
         if (cityId == 0) {
+            // Istanbul: Galata Tower + Bosphorus Bridge
             drawMesh(meshes_.cylinder, trsBox(-3.2f, 0.0f, lz, 2.3f, 11.8f, 2.3f), 0, pal[5]);
             drawMesh(meshes_.pyramid, trsBox(-3.2f, 11.8f, lz, 2.7f, 4.5f, 2.7f), 0, pal[9]);
             drawMesh(meshes_.octaSphere, trsBox(-3.2f, 16.5f, lz, 0.6f, 0.6f, 0.6f), 3, 0xFFFFE59E);
@@ -837,6 +1321,7 @@ private:
             drawMesh(meshes_.unitBox, trsBox(0.0f, 3.8f, lz - 6.0f, 38.0f, 0.55f, 1.0f), 0, pal[5]);
             drawMesh(meshes_.unitBox, trsBox(0.0f, 4.3f, lz - 5.5f, 36.0f, 0.16f, 0.2f), 3, 0xFFFFE59E);
         } else if (cityId == 1) {
+            // Tokyo: Tokyo Tower + Shinkansen bullet train
             drawMesh(meshes_.pyramid, trsBox(1.8f, 0.0f, lz, 5.5f, 18.0f, 5.5f), 0, pal[12]);
             drawMesh(meshes_.unitBox, trsBox(1.8f, 7.6f, lz, 3.3f, 0.9f, 3.3f), 3, 0xFFF4F6FA);
             drawMesh(meshes_.octaSphere, trsBox(1.8f, 18.2f, lz, 0.7f, 0.7f, 0.7f), 3, 0xFFFF595E);
@@ -844,20 +1329,53 @@ private:
             drawMesh(meshes_.unitBox, trsBox(0.0f, 3.2f, lz + 6.0f, 54.0f, 0.6f, 1.1f), 0, pal[5]);
             drawMesh(meshes_.unitBox, trsBox(trainX, 3.85f, lz + 6.0f, 10.5f, 0.95f, 0.95f), 3, 0xFFF8FAFC);
         } else if (cityId == 2) {
+            // Paris: Eiffel Tower
             drawMesh(meshes_.pyramid, trsBox(0.0f, 0.0f, lz, 7.4f, 19.8f, 7.4f), 0, pal[5]);
             drawMesh(meshes_.unitBox, trsBox(0.0f, 6.2f, lz, 5.3f, 0.65f, 5.3f), 0, pal[4]);
             drawMesh(meshes_.unitBox, trsBox(0.0f, 11.4f, lz, 3.1f, 0.55f, 3.1f), 0, pal[4]);
             drawMesh(meshes_.octaSphere, trsBox(0.0f, 20.0f, lz, 0.95f, 0.95f, 0.95f), 3, 0xFFFFE59E);
         } else if (cityId == 3) {
+            // New York: Empire State skyline
             drawMesh(meshes_.unitBox, trsBox(-1.6f, 0.0f, lz, 5.8f, 12.6f, 5.8f), 1, pal[5]);
             drawMesh(meshes_.unitBox, trsBox(-1.6f, 12.6f, lz, 3.8f, 4.3f, 3.8f), 1, pal[4]);
             drawMesh(meshes_.cylinder, trsBox(-1.6f, 16.9f, lz, 0.55f, 4.5f, 0.55f), 3, 0xFFFFE59E);
             drawMesh(meshes_.unitBox, trsBox(7.6f, 0.0f, lz - 4.0f, 4.5f, 15.0f, 4.5f), 1, pal[4]);
-        } else {
+        } else if (cityId == 4) {
+            // Cairo: Great Pyramids of Giza
             drawMesh(meshes_.pyramid, trsBox(-10.8f, 0.0f, lz - 2.0f, 11.8f, 8.4f, 11.8f), 0, pal[4]);
             drawMesh(meshes_.pyramid, trsBox(1.5f, 0.0f, lz - 5.0f, 16.8f, 12.8f, 16.8f), 0, pal[4]);
             drawMesh(meshes_.pyramid, trsBox(13.8f, 0.0f, lz, 10.0f, 7.2f, 10.0f), 0, pal[5]);
             drawMesh(meshes_.pyramid, trsBox(1.5f, 11.6f, lz - 5.0f, 1.8f, 1.4f, 1.8f), 3, 0xFFFFD43B);
+        } else if (cityId == 5) {
+            // London: Big Ben Gothic Clock Tower + Rotating London Eye Ferris Wheel!
+            drawMesh(meshes_.unitBox, trsBox(-5.2f, 0.0f, lz, 3.1f, 13.8f, 3.1f), 0, 0xFFD2C4A8);
+            drawMesh(meshes_.unitBox, trsBox(-5.2f, 11.6f, lz + 1.6f, 1.75f, 1.75f, 0.25f), 3, 0xFFFFF0C2);
+            drawMesh(meshes_.pyramid, trsBox(-5.2f, 13.8f, lz, 3.5f, 5.2f, 3.5f), 0, 0xFF2B3A48);
+            drawMesh(meshes_.octaSphere, trsBox(-5.2f, 19.2f, lz, 0.55f, 0.55f, 0.55f), 3, 0xFFFFD43B);
+            // Rotating London Eye wheel
+            float wx = 7.4f, wy = 8.4f, wz = lz - 3.0f;
+            drawSegment({wx - 3.6f, 0.0f, wz}, {wx, wy, wz}, 0.28f, 0, 0xFFDCE2EC);
+            drawSegment({wx + 3.6f, 0.0f, wz}, {wx, wy, wz}, 0.28f, 0, 0xFFDCE2EC);
+            Mat4 wheelM = mul(Mat4::translate(wx, wy, wz),
+                          mul(Mat4::rotateZ(time * 9.0f), Mat4::scale(6.8f, 6.8f, 0.85f)));
+            drawMesh(meshes_.ringTorus, wheelM, 3, 0xFFF4F6FA);
+            drawMesh(meshes_.octaSphere, trsBox(wx, wy, wz, 1.0f, 1.0f, 1.0f), 3, 0xFFC81D25);
+        } else {
+            // Dubai: Burj Khalifa 5-tier tapering spire + Burj Al Arab sail silhouette!
+            float bx = -1.2f;
+            drawMesh(meshes_.unitBox, trsBox(bx, 0.0f, lz, 5.8f, 6.2f, 5.8f), 1, pal[4]);
+            drawMesh(meshes_.unitBox, trsBox(bx, 6.2f, lz, 4.2f, 5.6f, 4.2f), 1, pal[5]);
+            drawMesh(meshes_.unitBox, trsBox(bx, 11.8f, lz, 2.8f, 5.2f, 2.8f), 1, pal[4]);
+            drawMesh(meshes_.unitBox, trsBox(bx, 17.0f, lz, 1.7f, 4.6f, 1.7f), 1, 0xFF90E0EF);
+            drawMesh(meshes_.cylinder, trsBox(bx, 21.6f, lz, 0.65f, 5.2f, 0.65f), 3, 0xFFD6F7FF);
+            // Vertical cyan HDR accent strips
+            drawMesh(meshes_.unitBox, trsBox(bx - 1.45f, 2.0f, lz + 2.95f, 0.22f, 16.0f, 0.22f), 3, 0xFF38BDF8);
+            drawMesh(meshes_.unitBox, trsBox(bx + 1.45f, 2.0f, lz + 2.95f, 0.22f, 16.0f, 0.22f), 3, 0xFF38BDF8);
+            // Burj Al Arab iconic sail on the right horizon
+            float sx = 10.6f;
+            drawMesh(meshes_.pyramid, trsBox(sx, 0.0f, lz - 2.0f, 5.6f, 14.5f, 2.8f), 0, 0xFFF8FAFC);
+            drawMesh(meshes_.unitBox, trsBox(sx + 1.8f, 0.0f, lz - 1.5f, 0.55f, 15.2f, 0.55f), 0, 0xFFE0A93B);
+            drawMesh(meshes_.cylinder, trsBox(sx + 1.1f, 11.8f, lz - 1.0f, 1.8f, 0.32f, 1.8f), 3, 0xFFFFD43B);
         }
     }
 

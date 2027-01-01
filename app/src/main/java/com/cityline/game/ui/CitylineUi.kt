@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -59,6 +60,7 @@ import com.cityline.game.model.ActiveRandomEvent
 import com.cityline.game.model.CalloutKind
 import com.cityline.game.model.CameraMode
 import com.cityline.game.model.CityId
+import com.cityline.game.model.DistrictZone
 import com.cityline.game.model.GamePhase
 import com.cityline.game.model.GameSettings
 import com.cityline.game.model.GraphicsQuality
@@ -362,13 +364,14 @@ private fun TitleScreenOverlay(
             }
             Spacer(Modifier.height(10.dp))
 
-            // Tappable city starting route pills (or leave unselected for random city launch!)
+            // Tappable city starting route pills (all 7 cities, horizontally scrollable on narrow screens)
             Row(
                 modifier = Modifier
+                    .horizontalScroll(rememberScrollState())
                     .clip(RoundedCornerShape(12.dp))
                     .background(TransitBadgeBg)
-                    .padding(horizontal = 6.dp, vertical = 5.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    .padding(horizontal = 5.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
             ) {
                 CityId.entries.forEach { city ->
                     val picked = selectedStartCity == city
@@ -377,13 +380,13 @@ private fun TitleScreenOverlay(
                             .clip(RoundedCornerShape(8.dp))
                             .background(if (picked) SignalAmber else Color.Transparent)
                             .clickable { onSelectStartCity(city) }
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                            .padding(horizontal = 6.dp, vertical = 4.dp)
                     ) {
                         Text(
                             text = city.code,
                             color = if (picked) InkNavy else Color.White.copy(alpha = 0.8f),
                             fontWeight = FontWeight.Black,
-                            fontSize = 11.sp
+                            fontSize = 10.sp
                         )
                     }
                 }
@@ -605,7 +608,7 @@ private fun InGameHud(
                 }
             }
 
-            // Dynamic City Route Strip
+            // Dynamic City Route Strip + Active District Zone Badge
             Column(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -613,7 +616,8 @@ private fun InGameHud(
                     .clip(RoundedCornerShape(10.dp))
                     .background(TransitBadgeBg)
                     .padding(horizontal = 12.dp, vertical = 5.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(copy.cityNames[hud.currentCity].orEmpty(), color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 10.sp)
@@ -621,6 +625,24 @@ private fun InGameHud(
                         Box(Modifier.fillMaxWidth(hud.cityLegProgress).height(5.dp).clip(CircleShape).background(SignalAmber))
                     }
                     Text(copy.cityNames[hud.nextCity].orEmpty(), color = SignalAmber, fontWeight = FontWeight.Bold, fontSize = 10.sp)
+                }
+                val zoneDotCol = when (hud.currentZone) {
+                    DistrictZone.BRIDGE -> SkyShield
+                    DistrictZone.TUNNEL -> Color(0xFF94A3B8)
+                    DistrictZone.HARBOR -> CoralAction
+                    DistrictZone.PARK -> EmeraldOk
+                    DistrictZone.BAZAAR -> SignalAmber
+                    DistrictZone.DOWNTOWN -> Color.White
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Box(Modifier.size(5.dp).clip(CircleShape).background(zoneDotCol))
+                    Text(
+                        text = copy.zoneNames[hud.currentZone].orEmpty(),
+                        color = Color.White.copy(alpha = 0.84f),
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 8.sp,
+                        letterSpacing = 1.1.sp
+                    )
                 }
             }
 
@@ -632,7 +654,7 @@ private fun InGameHud(
                     copy = copy,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
-                        .padding(top = 92.dp)
+                        .padding(top = 106.dp)
                 )
             }
 
@@ -644,7 +666,7 @@ private fun InGameHud(
                     copy = copy,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
-                        .padding(top = if (activeEvent != null) 144.dp else 94.dp)
+                        .padding(top = if (activeEvent != null) 158.dp else 108.dp)
                 )
             }
 
@@ -670,6 +692,11 @@ private fun InGameHud(
                         val ev = runCatching { RandomEventType.valueOf(hud.calloutValue) }.getOrNull()
                         ev?.let { "${copy.eventNames[it]} · ${copy.eventBadges[it]}" }.orEmpty()
                     }
+                    CalloutKind.ZONE_ENTERED -> {
+                        val z = runCatching { DistrictZone.valueOf(hud.calloutValue) }.getOrNull()
+                        val zName = z?.let { copy.zoneNames[it] } ?: hud.calloutValue
+                        "${copy.callouts[cKind]} · $zName"
+                    }
                     CalloutKind.CITY_ARRIVED -> {
                         val city = CityId.entries.firstOrNull { it.code == hud.calloutValue }
                         val cityName = city?.let { copy.cityNames[it] } ?: hud.calloutValue
@@ -683,19 +710,19 @@ private fun InGameHud(
                 if (text.isNotEmpty()) {
                     val calloutBg = when (cKind) {
                         CalloutKind.RAMP_LAUNCH -> SkyShield
-                        CalloutKind.BOSS_ESCAPED -> EmeraldOk
+                        CalloutKind.BOSS_ESCAPED, CalloutKind.ZONE_ENTERED -> EmeraldOk
                         CalloutKind.EVENT_STARTED -> if (hud.calloutValue == RandomEventType.DRONE_PURSUIT.name) CoralAction else SignalAmber
                         else -> SignalAmber
                     }
                     val calloutFg = when (cKind) {
-                        CalloutKind.RAMP_LAUNCH, CalloutKind.BOSS_ESCAPED -> Color.White
+                        CalloutKind.RAMP_LAUNCH, CalloutKind.BOSS_ESCAPED, CalloutKind.ZONE_ENTERED -> Color.White
                         CalloutKind.EVENT_STARTED -> if (hud.calloutValue == RandomEventType.DRONE_PURSUIT.name) Color.White else InkNavy
                         else -> InkNavy
                     }
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopCenter)
-                            .padding(top = if (transitGate != null || activeEvent != null) 196.dp else 102.dp)
+                            .padding(top = if (transitGate != null || activeEvent != null) 210.dp else 116.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .background(calloutBg)
                             .padding(horizontal = 14.dp, vertical = 6.dp)

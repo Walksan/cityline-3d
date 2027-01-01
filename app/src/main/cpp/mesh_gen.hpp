@@ -272,7 +272,7 @@ private:
 
     GlMesh buildRoadPlane() {
         MeshBuilder mb;
-        mb.quad(-9.5f, 0.0f, 4.5f, 9.5f, 0.0f, 4.5f, 9.5f, 0.0f, -115.0f, -9.5f, 0.0f, -115.0f);
+        mb.quad(-32.0f, 0.0f, 4.5f, 32.0f, 0.0f, 4.5f, 32.0f, 0.0f, -115.0f, -32.0f, 0.0f, -115.0f);
         return mb.upload();
     }
 

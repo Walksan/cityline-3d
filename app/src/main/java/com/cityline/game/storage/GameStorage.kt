@@ -101,7 +101,7 @@ class GameStorage(context: Context) {
             totalSkyRingsPassed = prefs.getInt("total_rings", 0),
             totalCloseCalls = prefs.getInt("total_grazes", 0),
             totalBossesEscaped = prefs.getInt("total_bosses", 0),
-            unlockedCitiesCount = prefs.getInt("unlocked_cities", 1).coerceIn(1, 5),
+            unlockedCitiesCount = prefs.getInt("unlocked_cities", 1).coerceIn(1, com.cityline.game.model.CityId.entries.size),
             missionSetLevel = setLevel,
             missions = loadedMissions,
             upgrades = upgrades,

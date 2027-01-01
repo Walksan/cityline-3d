@@ -4,6 +4,7 @@ import com.cityline.game.model.AchievementId
 import com.cityline.game.model.CalloutKind
 import com.cityline.game.model.CameraMode
 import com.cityline.game.model.CityId
+import com.cityline.game.model.DistrictZone
 import com.cityline.game.model.GraphicsQuality
 import com.cityline.game.model.HoverCraftModel
 import com.cityline.game.model.MissionItem
@@ -98,6 +99,7 @@ data class LocalizedText(
     val transitPickHighest: String,
     val transitPickLowest: String,
     val cityNames: Map<CityId, String>,
+    val zoneNames: Map<DistrictZone, String>,
     val upgradeNames: Map<UpgradeId, String>,
     val upgradeDescs: Map<UpgradeId, String>,
     val powerUpShort: Map<PowerUpType, String>,
@@ -180,7 +182,17 @@ object GameStrings {
             CityId.TOKYO to "TOKYO",
             CityId.PARIS to "PARİS",
             CityId.NEW_YORK to "NEW YORK",
-            CityId.CAIRO to "KAHİRE"
+            CityId.CAIRO to "KAHİRE",
+            CityId.LONDON to "LONDRA",
+            CityId.DUBAI to "DUBAİ"
+        ),
+        zoneNames = mapOf(
+            DistrictZone.DOWNTOWN to "ŞEHİR MERKEZİ",
+            DistrictZone.BRIDGE to "ASMA KÖPRÜ",
+            DistrictZone.TUNNEL to "METRO TÜNELİ",
+            DistrictZone.HARBOR to "LİMAN İSKELESİ",
+            DistrictZone.PARK to "MERKEZ PARK",
+            DistrictZone.BAZAAR to "KAPALI ÇARŞI"
         ),
         upgradeNames = mapOf(
             UpgradeId.MAGNET to "Altın Mıknatısı",
@@ -247,7 +259,7 @@ object GameStrings {
             AchievementId.GRAZE_MASTER to "15 kez kıl payı manevra yap",
             AchievementId.GATE_GENIUS to "10 geçit bulmacası çöz",
             AchievementId.BOSS_ESCAPER to "2 Avcı Dronu takibinden kurtul",
-            AchievementId.WORLD_TRAVELER to "5 dünya şehrini de ziyaret et",
+            AchievementId.WORLD_TRAVELER to "5 farklı dünya şehrini ziyaret et",
             AchievementId.HANGAR_COLLECTOR to "3 farklı 3D Hover-Aracı aç",
             AchievementId.HIGH_ROLLER to "Tek koşuda 10.000 skora ulaş"
         ),
@@ -273,7 +285,8 @@ object GameStrings {
             CalloutKind.EVENT_CLEARED to "OLAY ATLATILDI",
             CalloutKind.RAMP_LAUNCH to "RAMPA FIRLATIŞI!",
             CalloutKind.SKY_RING_COMBO to "HAVA HALKASI",
-            CalloutKind.BOSS_ESCAPED to "AVCI DRON ATLATILDI!"
+            CalloutKind.BOSS_ESCAPED to "AVCI DRON ATLATILDI!",
+            CalloutKind.ZONE_ENTERED to "BÖLGE"
         )
     )
 
@@ -344,7 +357,17 @@ object GameStrings {
             CityId.TOKYO to "TOKYO",
             CityId.PARIS to "PARIS",
             CityId.NEW_YORK to "NEW YORK",
-            CityId.CAIRO to "CAIRO"
+            CityId.CAIRO to "CAIRO",
+            CityId.LONDON to "LONDON",
+            CityId.DUBAI to "DUBAI"
+        ),
+        zoneNames = mapOf(
+            DistrictZone.DOWNTOWN to "DOWNTOWN",
+            DistrictZone.BRIDGE to "SUSPENSION BRIDGE",
+            DistrictZone.TUNNEL to "METRO TUNNEL",
+            DistrictZone.HARBOR to "HARBOR PIER",
+            DistrictZone.PARK to "CENTRAL PARK",
+            DistrictZone.BAZAAR to "GRAND BAZAAR"
         ),
         upgradeNames = mapOf(
             UpgradeId.MAGNET to "Coin Magnet",
@@ -411,7 +434,7 @@ object GameStrings {
             AchievementId.GRAZE_MASTER to "Score 15 Close Calls",
             AchievementId.GATE_GENIUS to "Solve 10 Transit/Border Gates",
             AchievementId.BOSS_ESCAPER to "Escape 2 Interceptor Drone Pursuits",
-            AchievementId.WORLD_TRAVELER to "Visit all 5 world cities",
+            AchievementId.WORLD_TRAVELER to "Visit 5 different world cities",
             AchievementId.HANGAR_COLLECTOR to "Unlock 3 Hover-Crafts in Hangar",
             AchievementId.HIGH_ROLLER to "Reach 10,000 Score in one run"
         ),
@@ -437,7 +460,8 @@ object GameStrings {
             CalloutKind.EVENT_CLEARED to "EVENT CLEARED",
             CalloutKind.RAMP_LAUNCH to "RAMP LAUNCH!",
             CalloutKind.SKY_RING_COMBO to "SKY RING",
-            CalloutKind.BOSS_ESCAPED to "PURSUIT EVADED!"
+            CalloutKind.BOSS_ESCAPED to "PURSUIT EVADED!",
+            CalloutKind.ZONE_ENTERED to "DISTRICT"
         )
     )
 
@@ -508,7 +532,17 @@ object GameStrings {
             CityId.TOKYO to "TOKIO",
             CityId.PARIS to "PARIS",
             CityId.NEW_YORK to "NEW YORK",
-            CityId.CAIRO to "KAIRO"
+            CityId.CAIRO to "KAIRO",
+            CityId.LONDON to "LONDON",
+            CityId.DUBAI to "DUBAI"
+        ),
+        zoneNames = mapOf(
+            DistrictZone.DOWNTOWN to "STADTZENTRUM",
+            DistrictZone.BRIDGE to "HÄNGEBRÜCKE",
+            DistrictZone.TUNNEL to "METRO-TUNNEL",
+            DistrictZone.HARBOR to "FRACHTHAFEN",
+            DistrictZone.PARK to "STADTPARK",
+            DistrictZone.BAZAAR to "BASARVIERTEL"
         ),
         upgradeNames = mapOf(
             UpgradeId.MAGNET to "Münzmagnet",
@@ -575,7 +609,7 @@ object GameStrings {
             AchievementId.GRAZE_MASTER to "15 knappe Manöver schaffen",
             AchievementId.GATE_GENIUS to "10 Tor-Rätsel lösen",
             AchievementId.BOSS_ESCAPER to "2 Jäger-Drohnen entkommen",
-            AchievementId.WORLD_TRAVELER to "Alle 5 Weltstädte besuchen",
+            AchievementId.WORLD_TRAVELER to "Besuche 5 verschiedene Weltstädte",
             AchievementId.HANGAR_COLLECTOR to "3 Gleiter im Hangar freischalten",
             AchievementId.HIGH_ROLLER to "10.000 Punkte in einem Lauf"
         ),
@@ -601,7 +635,8 @@ object GameStrings {
             CalloutKind.EVENT_CLEARED to "ÜBERSTANDEN",
             CalloutKind.RAMP_LAUNCH to "RAMPEN-START!",
             CalloutKind.SKY_RING_COMBO to "LUFTRING",
-            CalloutKind.BOSS_ESCAPED to "DROHNE ABGEHÄNGT!"
+            CalloutKind.BOSS_ESCAPED to "DROHNE ABGEHÄNGT!",
+            CalloutKind.ZONE_ENTERED to "BEZIRK"
         )
     )
 
@@ -672,7 +707,17 @@ object GameStrings {
             CityId.TOKYO to "TOKIO",
             CityId.PARIS to "PARÍS",
             CityId.NEW_YORK to "NUEVA YORK",
-            CityId.CAIRO to "EL CAIRO"
+            CityId.CAIRO to "EL CAIRO",
+            CityId.LONDON to "LONDRES",
+            CityId.DUBAI to "DUBÁI"
+        ),
+        zoneNames = mapOf(
+            DistrictZone.DOWNTOWN to "CENTRO URBANO",
+            DistrictZone.BRIDGE to "PUENTE COLGANTE",
+            DistrictZone.TUNNEL to "TÚNEL METRO",
+            DistrictZone.HARBOR to "PUERTO DE CARGA",
+            DistrictZone.PARK to "PARQUE REAL",
+            DistrictZone.BAZAAR to "GRAN BAZAR"
         ),
         upgradeNames = mapOf(
             UpgradeId.MAGNET to "Imán de Monedas",
@@ -739,7 +784,7 @@ object GameStrings {
             AchievementId.GRAZE_MASTER to "Logra 15 roces justos",
             AchievementId.GATE_GENIUS to "Resuelve 10 portales",
             AchievementId.BOSS_ESCAPER to "Escapa de 2 drones cazadores",
-            AchievementId.WORLD_TRAVELER to "Visita las 5 ciudades",
+            AchievementId.WORLD_TRAVELER to "Visita 5 ciudades del mundo",
             AchievementId.HANGAR_COLLECTOR to "Desbloquea 3 naves en el Hangar",
             AchievementId.HIGH_ROLLER to "Alcanza 10.000 puntos en una carrera"
         ),
@@ -765,7 +810,8 @@ object GameStrings {
             CalloutKind.EVENT_CLEARED to "EVENTO SUPERADO",
             CalloutKind.RAMP_LAUNCH to "¡DESPEGUE EN RAMPA!",
             CalloutKind.SKY_RING_COMBO to "ANILLO AÉREO",
-            CalloutKind.BOSS_ESCAPED to "¡DRON EVADIDO!"
+            CalloutKind.BOSS_ESCAPED to "¡DRON EVADIDO!",
+            CalloutKind.ZONE_ENTERED to "ZONA"
         )
     )
 

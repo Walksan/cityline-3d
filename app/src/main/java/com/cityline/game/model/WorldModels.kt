@@ -13,12 +13,27 @@ enum class GamePhase {
     GAME_OVER
 }
 
+enum class DistrictZone {
+    DOWNTOWN,
+    BRIDGE,
+    TUNNEL,
+    HARBOR,
+    PARK,
+    BAZAAR
+}
+
 enum class ObstacleKind {
-    CITY_VAN,       // 3D delivery van / taxi / bus
-    LOW_BARRICADE,  // Striped roadwork barricade -> Hover-Jump over
-    OVERHEAD_SIGN,  // High transit gantry -> Swipe down to Aero-Skim under
-    MOVING_TRAM,    // Weaving city shuttle / tram
-    LASER_MINE      // Glowing plasma hazard dropped by Boss Patrol Drone!
+    CITY_VAN,          // 3D delivery van / taxi / bus
+    LOW_BARRICADE,     // Striped roadwork barricade -> Hover-Jump over
+    OVERHEAD_SIGN,     // High transit gantry -> Swipe down to Aero-Skim under
+    MOVING_TRAM,       // Weaving city shuttle / tram
+    LASER_MINE,        // Glowing plasma hazard dropped by Boss Patrol Drone!
+    DOUBLE_DECKER_BUS, // Tall two-story bus -> steer around
+    WRECKING_BALL,     // Swinging overhead crane pendulum -> dodge or skim under
+    STEAM_VENT,        // Periodic lethal vertical steam jet -> time or avoid
+    CONTAINER_STACK,   // Massive 2-lane harbor cargo stack -> steer to open lane
+    TRAFFIC_CONES,     // Low highway cone row -> Hover-Jump over
+    RAIL_CROSSING      // Closing rail crossing boom barrier -> Aero-Skim under
 }
 
 enum class RandomEventType {
@@ -105,7 +120,8 @@ data class Obstacle(
     val oscPhase: Float = 0f,
     var grazed: Boolean = false,
     var slidUnderCounted: Boolean = false,
-    var shattered: Boolean = false
+    var shattered: Boolean = false,
+    var activeState: Float = 0f
 )
 
 data class Coin(
@@ -140,20 +156,23 @@ data class BorderGate(
 data class StreetBuilding(
     var x: Float,
     var z: Float,
-    val width: Float,
-    val height: Float,
-    val depth: Float,
-    val wallVariant: Int,
-    val hasAwning: Boolean,
-    val windowCols: Int,
-    val windowRows: Int,
-    val hasSignboard: Boolean
+    var width: Float,
+    var height: Float,
+    var depth: Float,
+    var wallVariant: Int,
+    var hasAwning: Boolean,
+    val windowCols: Int = 3,
+    val windowRows: Int = 4,
+    var hasSignboard: Boolean = false,
+    var zone: DistrictZone = DistrictZone.DOWNTOWN,
+    var archetype: Int = 0
 )
 
 data class StreetProp(
     var x: Float,
     var z: Float,
-    val isTree: Boolean
+    var isTree: Boolean,
+    var propKind: Int = if (isTree) 1 else 0
 )
 
 enum class ParticleShape {
@@ -197,7 +216,8 @@ enum class CalloutKind {
     EVENT_CLEARED,
     RAMP_LAUNCH,
     SKY_RING_COMBO,
-    BOSS_ESCAPED
+    BOSS_ESCAPED,
+    ZONE_ENTERED
 }
 
 data class WorldCallout(
@@ -267,6 +287,7 @@ data class HudSnapshot(
     val puzzlesSolved: Int = 0,
     val currentCity: CityId = CityId.ISTANBUL,
     val nextCity: CityId = CityId.TOKYO,
+    val currentZone: DistrictZone = DistrictZone.DOWNTOWN,
     val cityLegProgress: Float = 0f,
     val citiesVisitedThisRun: Int = 1,
     val activePowerUps: List<ActivePowerUpStatus> = emptyList(),
@@ -303,6 +324,7 @@ enum class GameEvent {
     SHIELD_BREAK,
     MISSION_SET_COMPLETE,
     CITY_TRANSITION,
+    ZONE_CHANGED,
     RANDOM_EVENT_START,
     RANDOM_EVENT_CLEAR,
     BOSS_LOCK_FIRE,

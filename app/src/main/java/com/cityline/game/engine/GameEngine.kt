@@ -10,6 +10,7 @@ import com.cityline.game.model.Cities
 import com.cityline.game.model.CityId
 import com.cityline.game.model.CityPalette
 import com.cityline.game.model.Coin
+import com.cityline.game.model.DistrictZone
 import com.cityline.game.model.GameEvent
 import com.cityline.game.model.GamePhase
 import com.cityline.game.model.GameSettings
@@ -155,6 +156,18 @@ class GameEngine(
     var tailwindIntensity: Float = 0f
         private set
 
+    var currentZone: DistrictZone = DistrictZone.DOWNTOWN
+        private set
+    var spawningZone: DistrictZone = DistrictZone.DOWNTOWN
+        private set
+    var zoneTransitionZ: Float = 200f
+        private set
+    private var nextZoneDist = 72f
+    private val zoneBag = ArrayDeque<DistrictZone>()
+    private var leftBuildingWrapCounter = 0
+    private var rightBuildingWrapCounter = 0
+    private var propWrapCounter = 0
+
     private var currentCityIdx = 0
     private var nextCityIdx = 0
     private var queuedNextCityIdx = 1
@@ -203,11 +216,13 @@ class GameEngine(
     private var rampCooldownM = 58f
     private var trailSampleTimer = 0f
     private var roadworkToggle = false
+    private var gauntletStep = 0
 
     var onEvent: ((GameEvent) -> Unit)? = null
     var onProfileChanged: ((PlayerProfile) -> Unit)? = null
 
     init {
+        refillZoneBag(exclude = DistrictZone.DOWNTOWN)
         seedCityScenery()
         refillCityBag(excludeIdx = 0)
         queuedNextCityIdx = drawNextCityIndex(current = 0)
@@ -359,6 +374,13 @@ class GameEngine(
         refillCityBag(excludeIdx = startIdx)
         queuedNextCityIdx = drawNextCityIndex(current = startIdx)
 
+        currentZone = DistrictZone.DOWNTOWN
+        spawningZone = DistrictZone.DOWNTOWN
+        zoneTransitionZ = 200f
+        nextZoneDist = 66f + random.nextFloat() * 24f
+        refillZoneBag(exclude = DistrictZone.DOWNTOWN)
+        seedCityScenery()
+
         legStartDistance = 0f
         currentLegLength = 285f + random.nextFloat() * 55f
         nextTransitGateDist = 125f + random.nextFloat() * 35f
@@ -393,6 +415,10 @@ class GameEngine(
         activeRandomEvent = null
         activeCallout = null
         projectedGateSigns = emptyList()
+        currentZone = DistrictZone.DOWNTOWN
+        spawningZone = DistrictZone.DOWNTOWN
+        zoneTransitionZ = 200f
+        seedCityScenery()
         player.x = 0f
         player.targetX = 0f
         player.y = 0f
@@ -593,6 +619,21 @@ class GameEngine(
         val distDelta = dz * 0.48f
         roadScroll += dz
         distanceMeters += distDelta
+
+        // Seamless district zone marching: ground shader split & scenery wraps share exact zoneTransitionZ
+        if (spawningZone != currentZone) {
+            zoneTransitionZ -= dz
+            if (zoneTransitionZ <= PerspectiveProjector.PLAYER_Z) {
+                currentZone = spawningZone
+                zoneTransitionZ = 200f
+                showCallout(CalloutKind.ZONE_ENTERED, currentZone.name)
+                onEvent?.invoke(GameEvent.ZONE_CHANGED)
+            }
+        } else if (distanceMeters >= nextZoneDist && activeBorderGate == null && (nextBorderGateDist - distanceMeters) > 36f) {
+            spawningZone = drawNextZone(currentZone)
+            zoneTransitionZ = 93.0f
+            nextZoneDist = distanceMeters + 105f + random.nextFloat() * 38f
+        }
 
         val stormBonus = if (activeRandomEvent?.type == RandomEventType.RAIN_STORM) 1.5f else 1f
         score += dz * 0.75f * effectiveMultiplier() * stormBonus
@@ -872,6 +913,11 @@ class GameEngine(
         currentLegLength = 290f + random.nextFloat() * 70f
         nextBorderGateDist = distanceMeters + currentLegLength
         nextTransitGateDist = distanceMeters + currentLegLength * 0.48f
+        if (spawningZone != DistrictZone.DOWNTOWN) {
+            spawningZone = DistrictZone.DOWNTOWN
+            zoneTransitionZ = 93.0f
+        }
+        nextZoneDist = distanceMeters + 78f + random.nextFloat() * 28f
         citiesVisitedThisRun++
 
         val unlockedCount = maxOf(profile.unlockedCitiesCount, citiesVisitedThisRun.coerceAtMost(Cities.ALL.size))
@@ -921,6 +967,17 @@ class GameEngine(
         return if (picked == current) (current + 1) % Cities.ALL.size else picked
     }
 
+    private fun refillZoneBag(exclude: DistrictZone) {
+        zoneBag.clear()
+        DistrictZone.entries.filter { it != exclude }.shuffled(random).forEach { zoneBag.addLast(it) }
+    }
+
+    private fun drawNextZone(current: DistrictZone): DistrictZone {
+        if (zoneBag.isEmpty()) refillZoneBag(exclude = current)
+        val picked = zoneBag.removeFirst()
+        return if (picked == current) DistrictZone.entries[(current.ordinal + 1) % DistrictZone.entries.size] else picked
+    }
+
     private fun updateSpawning(dz: Float, distDelta: Float) {
         powerUpCooldownM -= distDelta
         rampCooldownM -= distDelta
@@ -955,9 +1012,10 @@ class GameEngine(
         spawnAccumulator += dz
         if (spawnAccumulator >= spacing) {
             spawnAccumulator = 0f
-            // Spawn exciting 3D Launch Ramp + Sky-Rings aerial sequence regularly!
-            if (rampCooldownM <= 0f && ev != RandomEventType.ROADWORK_GAUNTLET) {
-                rampCooldownM = 88f + random.nextFloat() * 48f
+            // Spawn exciting 3D Launch Ramp + Sky-Rings aerial sequence (never inside closed Tunnel!)
+            if (rampCooldownM <= 0f && ev != RandomEventType.ROADWORK_GAUNTLET && spawningZone != DistrictZone.TUNNEL) {
+                val baseCd = 88f + random.nextFloat() * 48f
+                rampCooldownM = if (spawningZone == DistrictZone.PARK) baseCd * 0.8f else baseCd
                 spawnRampAndSkyRings(startZ = 78f)
                 patternCooldown = 16f
                 return
@@ -1028,60 +1086,271 @@ class GameEngine(
     }
 
     private fun spawnRoadworkGauntletPattern(startZ: Float) {
+        when (gauntletStep++ % 5) {
+            0 -> {
+                obstacles.add(Obstacle(nextEntityId++, ObstacleKind.LOW_BARRICADE, 0f, z = startZ, halfWidth = 0.92f, height = 0.36f, depth = 0.35f))
+                if (!hasJumped) showJumpHintFlag = true
+                coins.add(Coin(nextEntityId++, 0f, 0.85f, startZ, phase = 0f, value = 2))
+            }
+            1 -> {
+                obstacles.add(Obstacle(nextEntityId++, ObstacleKind.OVERHEAD_SIGN, 0f, z = startZ, halfWidth = 0.94f, height = 1.48f, bottomClearance = 0.44f, depth = 0.38f))
+                if (!hasSlid) showSlideHintFlag = true
+                spawnCoinArc(startZ - 2f, count = 3, startX = 0f, endX = 0f, height = 0.16f)
+            }
+            2 -> spawnTrafficCones(startZ, forceWide = true)
+            3 -> spawnRailCrossing(startZ)
+            else -> spawnWreckingBall(startZ)
+        }
         roadworkToggle = !roadworkToggle
-        if (roadworkToggle) {
-            obstacles.add(Obstacle(nextEntityId++, ObstacleKind.LOW_BARRICADE, 0f, z = startZ, halfWidth = 0.92f, height = 0.36f, depth = 0.35f))
-            if (!hasJumped) showJumpHintFlag = true
-            coins.add(Coin(nextEntityId++, 0f, 0.85f, startZ, phase = 0f, value = 2))
-        } else {
-            obstacles.add(Obstacle(nextEntityId++, ObstacleKind.OVERHEAD_SIGN, 0f, z = startZ, halfWidth = 0.94f, height = 1.48f, bottomClearance = 0.44f, depth = 0.38f))
-            if (!hasSlid) showSlideHintFlag = true
-            spawnCoinArc(startZ - 2f, count = 3, startX = 0f, endX = 0f, height = 0.16f)
+    }
+
+    private fun spawnDoubleDeckerBus(startZ: Float) {
+        val lane = listOf(-0.56f, 0f, 0.56f).random(random)
+        val colorVar = if (currentCityId == CityId.LONDON) 0 else random.nextInt(2)
+        obstacles.add(
+            Obstacle(
+                id = nextEntityId++,
+                kind = ObstacleKind.DOUBLE_DECKER_BUS,
+                x = lane,
+                z = startZ,
+                halfWidth = 0.28f,
+                height = 1.85f,
+                depth = 2.65f,
+                colorVariant = colorVar
+            )
+        )
+        val safeX = when {
+            lane < -0.2f -> 0.56f
+            lane > 0.2f -> -0.56f
+            else -> if (random.nextBoolean()) -0.56f else 0.56f
+        }
+        spawnCoinArc(startZ - 3f, count = 5, startX = safeX, endX = safeX, height = 0.30f)
+        maybeSpawnPowerUp(safeX, startZ + 11f)
+    }
+
+    private fun spawnWreckingBall(startZ: Float) {
+        obstacles.add(
+            Obstacle(
+                id = nextEntityId++,
+                kind = ObstacleKind.WRECKING_BALL,
+                x = 0f,
+                z = startZ,
+                halfWidth = 0.22f,
+                height = 0.92f,
+                bottomClearance = 0.29f,
+                depth = 0.48f,
+                colorVariant = 0,
+                baseX = 0f,
+                oscAmp = 0.62f,
+                oscSpeed = 2.15f + (distanceMeters * 0.0008f).coerceAtMost(0.9f),
+                oscPhase = random.nextFloat() * 6.28f
+            )
+        )
+        if (!hasSlid) showSlideHintFlag = true
+        spawnCoinArc(startZ - 2f, count = 4, startX = 0f, endX = 0f, height = 0.16f)
+    }
+
+    private fun spawnSteamVents(startZ: Float) {
+        val lanes = listOf(-0.56f, 0f, 0.56f).shuffled(random)
+        val count = if (distanceMeters > 80f && random.nextFloat() < 0.65f) 2 else 1
+        for (i in 0 until count) {
+            obstacles.add(
+                Obstacle(
+                    id = nextEntityId++,
+                    kind = ObstacleKind.STEAM_VENT,
+                    x = lanes[i],
+                    z = startZ,
+                    halfWidth = 0.27f,
+                    height = 1.65f,
+                    depth = 0.62f,
+                    colorVariant = i,
+                    oscSpeed = 0.38f,
+                    oscPhase = if (i == 0) 0f else 0.5f
+                )
+            )
+        }
+        val safeX = lanes.last()
+        spawnCoinArc(startZ - 2.5f, count = 4, startX = safeX, endX = safeX, height = 0.30f)
+    }
+
+    private fun spawnContainerStack(startZ: Float) {
+        val side = if (random.nextBoolean()) -0.52f else 0.52f
+        obstacles.add(
+            Obstacle(
+                id = nextEntityId++,
+                kind = ObstacleKind.CONTAINER_STACK,
+                x = side,
+                z = startZ,
+                halfWidth = 0.44f,
+                height = 1.78f,
+                depth = 2.75f,
+                colorVariant = random.nextInt(4)
+            )
+        )
+        val safeX = -side * 1.12f
+        spawnCoinArc(startZ - 3f, count = 5, startX = safeX, endX = safeX, height = 0.30f)
+        maybeSpawnPowerUp(safeX, startZ + 11f)
+    }
+
+    private fun spawnTrafficCones(startZ: Float, forceWide: Boolean = false) {
+        val wide = forceWide || random.nextBoolean()
+        val cx = if (wide) 0f else (if (random.nextBoolean()) -0.40f else 0.40f)
+        obstacles.add(
+            Obstacle(
+                id = nextEntityId++,
+                kind = ObstacleKind.TRAFFIC_CONES,
+                x = cx,
+                z = startZ,
+                halfWidth = if (wide) 0.88f else 0.48f,
+                height = 0.40f,
+                depth = 0.36f,
+                colorVariant = if (wide) 1 else 0
+            )
+        )
+        if (!hasJumped) showJumpHintFlag = true
+        for (i in 0 until 3) {
+            coins.add(Coin(nextEntityId++, cx, if (i == 1) 0.90f else 0.58f, startZ - 2.0f + i * 2.0f, phase = i * 0.5f))
         }
     }
 
+    private fun spawnRailCrossing(startZ: Float) {
+        obstacles.add(
+            Obstacle(
+                id = nextEntityId++,
+                kind = ObstacleKind.RAIL_CROSSING,
+                x = 0f,
+                z = startZ,
+                halfWidth = 0.94f,
+                height = 1.18f,
+                bottomClearance = 0.44f,
+                depth = 0.34f,
+                colorVariant = 0
+            )
+        )
+        if (!hasSlid) showSlideHintFlag = true
+        spawnCoinArc(startZ - 3f, count = 4, startX = 0f, endX = 0f, height = 0.16f)
+    }
+
+    private fun spawnClassicVan(startZ: Float) {
+        val vx = random.nextFloat() * 1.2f - 0.6f
+        obstacles.add(Obstacle(nextEntityId++, ObstacleKind.CITY_VAN, vx, z = startZ, halfWidth = 0.25f, height = 1.08f, depth = 1.45f, colorVariant = random.nextInt(2)))
+        val safeX = if (vx > 0f) -0.56f else 0.56f
+        spawnCoinArc(startZ - 4f, count = 5, startX = safeX * 0.7f, endX = safeX, height = 0.30f)
+        maybeSpawnPowerUp(safeX, startZ + 10f)
+    }
+
+    private fun spawnGapVans(startZ: Float) {
+        val gapCenter = random.nextFloat() * 0.58f - 0.29f
+        val leftW = (gapCenter - 0.40f) - (-0.98f)
+        val rightW = 0.98f - (gapCenter + 0.40f)
+        if (leftW > 0.24f) obstacles.add(Obstacle(nextEntityId++, ObstacleKind.CITY_VAN, -0.98f + leftW * 0.5f, z = startZ, halfWidth = (leftW * 0.5f).coerceAtMost(0.28f), height = 1.12f, depth = 1.4f, colorVariant = 0))
+        if (rightW > 0.24f) obstacles.add(Obstacle(nextEntityId++, ObstacleKind.CITY_VAN, 0.98f - rightW * 0.5f, z = startZ, halfWidth = (rightW * 0.5f).coerceAtMost(0.28f), height = 1.12f, depth = 1.4f, colorVariant = 1))
+        spawnCoinArc(startZ - 2f, count = 4, startX = gapCenter, endX = gapCenter, height = 0.30f)
+        maybeSpawnPowerUp(gapCenter, startZ + 11f)
+    }
+
+    private fun spawnStaggeredVans(startZ: Float) {
+        val firstSide = if (random.nextBoolean()) -0.52f else 0.52f
+        obstacles.add(Obstacle(nextEntityId++, ObstacleKind.CITY_VAN, firstSide, z = startZ, halfWidth = 0.25f, height = 1.1f, depth = 1.35f, colorVariant = 0))
+        obstacles.add(Obstacle(nextEntityId++, ObstacleKind.CITY_VAN, -firstSide * 0.9f, z = startZ + 12f, halfWidth = 0.25f, height = 1.1f, depth = 1.35f, colorVariant = 1))
+        spawnCoinArc(startZ, count = 6, startX = -firstSide * 0.7f, endX = firstSide * 0.7f, height = 0.30f)
+        patternCooldown = 8f
+    }
+
+    private fun spawnMovingTram(startZ: Float) {
+        obstacles.add(
+            Obstacle(
+                nextEntityId++, ObstacleKind.MOVING_TRAM, 0f, z = startZ,
+                halfWidth = 0.26f, height = 1.16f, depth = 1.55f, colorVariant = 1,
+                baseX = 0f, oscAmp = 0.54f,
+                oscSpeed = 1.9f + (distanceMeters * 0.001f).coerceAtMost(1.3f),
+                oscPhase = random.nextFloat() * (PI * 2).toFloat()
+            )
+        )
+    }
+
+    private fun spawnLowBarricade(startZ: Float) {
+        val wide = random.nextBoolean()
+        val bx = if (wide) 0f else (if (random.nextBoolean()) -0.36f else 0.36f)
+        obstacles.add(Obstacle(nextEntityId++, ObstacleKind.LOW_BARRICADE, bx, z = startZ, halfWidth = if (wide) 0.90f else 0.52f, height = 0.36f, depth = 0.35f))
+        if (!hasJumped) showJumpHintFlag = true
+        for (i in 0 until 3) coins.add(Coin(nextEntityId++, bx, if (i == 1) 0.88f else 0.56f, startZ - 2.2f + i * 2.2f, phase = i * 0.5f))
+    }
+
+    private fun spawnOverheadSign(startZ: Float) {
+        val wide = random.nextBoolean()
+        val sx = if (wide) 0f else (if (random.nextBoolean()) -0.35f else 0.35f)
+        obstacles.add(Obstacle(nextEntityId++, ObstacleKind.OVERHEAD_SIGN, sx, z = startZ, halfWidth = if (wide) 0.94f else 0.56f, height = 1.48f, bottomClearance = 0.44f, depth = 0.38f))
+        if (!hasSlid) showSlideHintFlag = true
+        spawnCoinArc(startZ - 3f, count = 4, startX = sx, endX = sx, height = 0.16f)
+    }
+
     private fun spawnCityObstaclePattern(startZ: Float) {
-        val allowTram = distanceMeters > 90f
-        when (random.nextInt(if (allowTram) 6 else 5)) {
-            0 -> {
-                val vx = random.nextFloat() * 1.2f - 0.6f
-                obstacles.add(Obstacle(nextEntityId++, ObstacleKind.CITY_VAN, vx, z = startZ, halfWidth = 0.25f, height = 1.08f, depth = 1.45f, colorVariant = random.nextInt(2)))
-                val safeX = if (vx > 0f) -0.56f else 0.56f
-                spawnCoinArc(startZ - 4f, count = 5, startX = safeX * 0.7f, endX = safeX, height = 0.30f)
-                maybeSpawnPowerUp(safeX, startZ + 10f)
+        val allowTram = distanceMeters > 70f
+        when (spawningZone) {
+            DistrictZone.DOWNTOWN -> {
+                val roll = random.nextInt(if (allowTram) 11 else 10)
+                when (roll) {
+                    0 -> spawnClassicVan(startZ)
+                    1 -> spawnLowBarricade(startZ)
+                    2 -> spawnOverheadSign(startZ)
+                    3 -> spawnGapVans(startZ)
+                    4 -> spawnStaggeredVans(startZ)
+                    5 -> spawnDoubleDeckerBus(startZ)
+                    6 -> spawnWreckingBall(startZ)
+                    7 -> spawnTrafficCones(startZ)
+                    8 -> spawnRailCrossing(startZ)
+                    9 -> spawnSteamVents(startZ)
+                    else -> spawnMovingTram(startZ)
+                }
             }
-            1 -> {
-                val wide = random.nextBoolean()
-                val bx = if (wide) 0f else (if (random.nextBoolean()) -0.36f else 0.36f)
-                obstacles.add(Obstacle(nextEntityId++, ObstacleKind.LOW_BARRICADE, bx, z = startZ, halfWidth = if (wide) 0.90f else 0.52f, height = 0.36f, depth = 0.35f))
-                if (!hasJumped) showJumpHintFlag = true
-                for (i in 0 until 3) coins.add(Coin(nextEntityId++, bx, if (i == 1) 0.88f else 0.56f, startZ - 2.2f + i * 2.2f, phase = i * 0.5f))
+            DistrictZone.BRIDGE -> {
+                when (random.nextInt(if (allowTram) 7 else 6)) {
+                    0, 1 -> spawnDoubleDeckerBus(startZ)
+                    2 -> spawnGapVans(startZ)
+                    3 -> spawnRailCrossing(startZ)
+                    4 -> spawnOverheadSign(startZ)
+                    5 -> spawnTrafficCones(startZ)
+                    else -> spawnMovingTram(startZ)
+                }
             }
-            2 -> {
-                val wide = random.nextBoolean()
-                val sx = if (wide) 0f else (if (random.nextBoolean()) -0.35f else 0.35f)
-                obstacles.add(Obstacle(nextEntityId++, ObstacleKind.OVERHEAD_SIGN, sx, z = startZ, halfWidth = if (wide) 0.94f else 0.56f, height = 1.48f, bottomClearance = 0.44f, depth = 0.38f))
-                if (!hasSlid) showSlideHintFlag = true
-                spawnCoinArc(startZ - 3f, count = 4, startX = sx, endX = sx, height = 0.16f)
+            DistrictZone.TUNNEL -> {
+                when (random.nextInt(if (allowTram) 6 else 5)) {
+                    0, 1 -> spawnSteamVents(startZ)
+                    2 -> spawnRailCrossing(startZ)
+                    3 -> spawnLowBarricade(startZ)
+                    4 -> spawnOverheadSign(startZ)
+                    else -> spawnMovingTram(startZ)
+                }
             }
-            3 -> {
-                val gapCenter = random.nextFloat() * 0.58f - 0.29f
-                val leftW = (gapCenter - 0.40f) - (-0.98f)
-                val rightW = 0.98f - (gapCenter + 0.40f)
-                if (leftW > 0.24f) obstacles.add(Obstacle(nextEntityId++, ObstacleKind.CITY_VAN, -0.98f + leftW * 0.5f, z = startZ, halfWidth = (leftW * 0.5f).coerceAtMost(0.28f), height = 1.12f, depth = 1.4f, colorVariant = 0))
-                if (rightW > 0.24f) obstacles.add(Obstacle(nextEntityId++, ObstacleKind.CITY_VAN, 0.98f - rightW * 0.5f, z = startZ, halfWidth = (rightW * 0.5f).coerceAtMost(0.28f), height = 1.12f, depth = 1.4f, colorVariant = 1))
-                spawnCoinArc(startZ - 2f, count = 4, startX = gapCenter, endX = gapCenter, height = 0.30f)
-                maybeSpawnPowerUp(gapCenter, startZ + 11f)
+            DistrictZone.HARBOR -> {
+                when (random.nextInt(7)) {
+                    0, 1, 2 -> spawnContainerStack(startZ)
+                    3 -> spawnWreckingBall(startZ)
+                    4 -> spawnSteamVents(startZ)
+                    5 -> spawnTrafficCones(startZ)
+                    else -> spawnRailCrossing(startZ)
+                }
             }
-            4 -> {
-                val firstSide = if (random.nextBoolean()) -0.52f else 0.52f
-                obstacles.add(Obstacle(nextEntityId++, ObstacleKind.CITY_VAN, firstSide, z = startZ, halfWidth = 0.25f, height = 1.1f, depth = 1.35f, colorVariant = 0))
-                obstacles.add(Obstacle(nextEntityId++, ObstacleKind.CITY_VAN, -firstSide * 0.9f, z = startZ + 12f, halfWidth = 0.25f, height = 1.1f, depth = 1.35f, colorVariant = 1))
-                spawnCoinArc(startZ, count = 6, startX = -firstSide * 0.7f, endX = firstSide * 0.7f, height = 0.30f)
-                patternCooldown = 8f
+            DistrictZone.PARK -> {
+                when (random.nextInt(if (allowTram) 6 else 5)) {
+                    0 -> spawnTrafficCones(startZ)
+                    1 -> spawnDoubleDeckerBus(startZ)
+                    2 -> spawnLowBarricade(startZ)
+                    3 -> spawnOverheadSign(startZ)
+                    4 -> spawnStaggeredVans(startZ)
+                    else -> spawnMovingTram(startZ)
+                }
             }
-            else -> {
-                obstacles.add(Obstacle(nextEntityId++, ObstacleKind.MOVING_TRAM, 0f, z = startZ, halfWidth = 0.26f, height = 1.16f, depth = 1.55f, colorVariant = 1, baseX = 0f, oscAmp = 0.54f, oscSpeed = 1.9f + (distanceMeters * 0.001f).coerceAtMost(1.3f), oscPhase = random.nextFloat() * (PI * 2).toFloat()))
+            DistrictZone.BAZAAR -> {
+                when (random.nextInt(6)) {
+                    0 -> spawnTrafficCones(startZ)
+                    1 -> spawnRailCrossing(startZ)
+                    2 -> spawnLowBarricade(startZ)
+                    3 -> spawnOverheadSign(startZ)
+                    4 -> spawnClassicVan(startZ)
+                    else -> spawnWreckingBall(startZ)
+                }
             }
         }
     }
@@ -1109,8 +1378,18 @@ class GameEngine(
         while (iter.hasNext()) {
             val obs = iter.next()
             obs.z -= dz
-            if (obs.kind == ObstacleKind.MOVING_TRAM && !obs.shattered) {
+            if ((obs.kind == ObstacleKind.MOVING_TRAM || obs.kind == ObstacleKind.WRECKING_BALL) && !obs.shattered) {
                 obs.x = obs.baseX + sin(worldTime * obs.oscSpeed + obs.oscPhase) * obs.oscAmp
+            } else if (obs.kind == ObstacleKind.STEAM_VENT && !obs.shattered) {
+                val raw = (worldTime * obs.oscSpeed + obs.oscPhase) % 1f
+                val p = if (raw < 0f) raw + 1f else raw
+                obs.activeState = when {
+                    p < 0.42f -> 0f
+                    p < 0.58f -> ((p - 0.42f) / 0.16f) * 0.50f
+                    else -> 0.55f + ((p - 0.58f) / 0.42f) * 0.45f
+                }
+            } else if (obs.kind == ObstacleKind.RAIL_CROSSING && !obs.shattered) {
+                obs.activeState = ((46f - obs.z) / 22f).coerceIn(0f, 1f)
             }
             if (obs.z < -3.0f) {
                 iter.remove()
@@ -1118,15 +1397,22 @@ class GameEngine(
             }
             if (obs.shattered) continue
 
+            // Steam vents are harmless while dormant or in warning telegraph phase
+            if (obs.kind == ObstacleKind.STEAM_VENT && obs.activeState < 0.55f) continue
+
             val zHalf = obs.depth * 0.5f + 0.24f
             if (abs(obs.z - playerZ) < zHalf) {
                 val lateralDist = abs(player.x - obs.x)
                 val hitHalfW = obs.halfWidth + PLAYER_HALF_WIDTH * 0.78f
                 val verticalOverlap = playerBottom < (obs.height - 0.05f) && playerTop > (obs.bottomClearance + 0.04f)
 
+                val isSkimObstacle = obs.kind == ObstacleKind.OVERHEAD_SIGN ||
+                    obs.kind == ObstacleKind.RAIL_CROSSING ||
+                    obs.kind == ObstacleKind.WRECKING_BALL
+
                 if (lateralDist < hitHalfW && verticalOverlap) {
                     handleObstacleHit(obs)
-                } else if (obs.kind == ObstacleKind.OVERHEAD_SIGN && !obs.slidUnderCounted &&
+                } else if (isSkimObstacle && !obs.slidUnderCounted &&
                     lateralDist < hitHalfW && player.isSliding && playerTop <= obs.bottomClearance + 0.06f
                 ) {
                     obs.slidUnderCounted = true
@@ -1362,35 +1648,139 @@ class GameEngine(
         onProfileChanged?.invoke(profile)
     }
 
+    private fun pickDowntownArchetype(city: CityId, slotIndex: Int): Int {
+        // City-flavored architectural mix while preventing boring repeating boxes!
+        val pool = when (city) {
+            CityId.ISTANBUL -> intArrayOf(0, 2, 3, 2, 5, 0, 3, 6)
+            CityId.TOKYO -> intArrayOf(1, 4, 6, 4, 0, 1, 5, 6)
+            CityId.PARIS -> intArrayOf(3, 2, 0, 3, 5, 2, 3, 0)
+            CityId.NEW_YORK -> intArrayOf(1, 0, 4, 6, 1, 5, 4, 0)
+            CityId.CAIRO -> intArrayOf(2, 0, 5, 2, 3, 0, 2, 5)
+            CityId.LONDON -> intArrayOf(3, 2, 4, 3, 0, 6, 5, 3)
+            CityId.DUBAI -> intArrayOf(4, 1, 6, 4, 1, 5, 4, 6)
+        }
+        val offset = random.nextInt(3)
+        return pool[(slotIndex + offset) % pool.size]
+    }
+
+    private fun configureScenerySlot(b: StreetBuilding, side: Float, zone: DistrictZone, slotIdx: Int) {
+        b.zone = zone
+        when (zone) {
+            DistrictZone.DOWNTOWN -> {
+                val arch = pickDowntownArchetype(currentCityId, slotIdx)
+                val isHighRise = currentCityId == CityId.TOKYO || currentCityId == CityId.NEW_YORK || currentCityId == CityId.DUBAI
+                val width = 1.25f + random.nextFloat() * 0.80f
+                val baseH = if (isHighRise) (3.2f + random.nextFloat() * 5.0f) else (2.4f + random.nextFloat() * 3.6f)
+                val height = when (arch) {
+                    1, 4, 6 -> baseH * 1.18f
+                    5 -> (baseH * 0.55f).coerceAtLeast(1.9f)
+                    2 -> (baseH * 0.82f).coerceIn(2.6f, 5.2f)
+                    else -> baseH
+                }
+                b.width = width
+                b.height = height
+                b.depth = 4.0f + random.nextFloat() * 1.1f
+                b.x = side * (1.58f + width * 0.5f)
+                b.wallVariant = random.nextInt(2)
+                b.hasAwning = random.nextFloat() < 0.65f
+                b.hasSignboard = random.nextFloat() < 0.5f
+                b.archetype = arch
+            }
+            DistrictZone.BRIDGE -> {
+                b.archetype = slotIdx % 4
+                b.width = 1.4f
+                b.height = 7.5f
+                b.depth = 5.55f
+                b.x = side * 1.45f
+                b.wallVariant = slotIdx % 2
+                b.hasAwning = false
+                b.hasSignboard = false
+            }
+            DistrictZone.TUNNEL -> {
+                b.archetype = slotIdx % 3
+                b.width = 1.0f
+                b.height = 4.5f
+                b.depth = 5.65f
+                b.x = side * 1.55f
+                b.wallVariant = slotIdx % 2
+                b.hasAwning = false
+                b.hasSignboard = false
+            }
+            DistrictZone.HARBOR -> {
+                val width = 1.35f + random.nextFloat() * 0.75f
+                b.archetype = slotIdx % 4
+                b.width = width
+                b.height = 1.8f + random.nextFloat() * 2.8f
+                b.depth = 4.2f + random.nextFloat() * 0.8f
+                b.x = side * (1.52f + width * 0.5f)
+                b.wallVariant = random.nextInt(4)
+                b.hasAwning = false
+                b.hasSignboard = false
+            }
+            DistrictZone.PARK -> {
+                b.archetype = slotIdx % 4
+                b.width = 1.5f
+                b.height = 2.6f + random.nextFloat() * 1.8f
+                b.depth = 4.5f
+                b.x = side * 2.15f
+                b.wallVariant = slotIdx % 2
+                b.hasAwning = false
+                b.hasSignboard = false
+            }
+            DistrictZone.BAZAAR -> {
+                val width = 1.30f + random.nextFloat() * 0.45f
+                b.archetype = slotIdx % 4
+                b.width = width
+                b.height = 2.1f + random.nextFloat() * 1.3f
+                b.depth = 4.3f + random.nextFloat() * 0.6f
+                b.x = side * (1.42f + width * 0.5f)
+                b.wallVariant = random.nextInt(3)
+                b.hasAwning = true
+                b.hasSignboard = true
+            }
+        }
+    }
+
+    private fun pickPropKind(zone: DistrictZone, idx: Int): Int = when (zone) {
+        DistrictZone.DOWNTOWN -> if (idx % 2 == 0) 1 else 0
+        DistrictZone.BRIDGE -> 5
+        DistrictZone.TUNNEL -> 6
+        DistrictZone.HARBOR -> 3
+        DistrictZone.PARK -> if (idx % 2 == 0) 1 else 2
+        DistrictZone.BAZAAR -> 4
+    }
+
     private fun seedCityScenery() {
         buildings.clear()
         streetProps.clear()
         val countPerSide = 18
         val stepZ = 5.4f
+        var slotCounter = 0
         for (i in 0 until countPerSide) {
             val z = 3.0f + i * stepZ
             for (side in listOf(-1f, 1f)) {
-                val width = 1.25f + random.nextFloat() * 0.75f
-                buildings.add(
-                    StreetBuilding(
-                        x = side * (1.58f + width * 0.5f),
-                        z = z + (if (side > 0) 2.4f else 0f),
-                        width = width,
-                        height = 2.4f + random.nextFloat() * 4.2f,
-                        depth = 4.0f + random.nextFloat() * 1.1f,
-                        wallVariant = (i + if (side > 0) 1 else 0) % 2,
-                        hasAwning = random.nextFloat() < 0.65f,
-                        windowCols = 3,
-                        windowRows = 4,
-                        hasSignboard = random.nextFloat() < 0.5f
-                    )
+                val b = StreetBuilding(
+                    x = side * 2.2f,
+                    z = z + (if (side > 0) 2.4f else 0f),
+                    width = 1.5f,
+                    height = 3.5f,
+                    depth = 4.5f,
+                    wallVariant = 0,
+                    hasAwning = true
                 )
+                configureScenerySlot(b, side, currentZone, slotCounter++)
+                buildings.add(b)
             }
             if (i % 2 == 0) {
-                streetProps.add(StreetProp(x = -1.20f, z = z, isTree = i % 4 == 0))
-                streetProps.add(StreetProp(x = 1.20f, z = z + 2.7f, isTree = i % 4 == 2))
+                val kindL = pickPropKind(currentZone, i / 2)
+                val kindR = pickPropKind(currentZone, i / 2 + 1)
+                streetProps.add(StreetProp(x = -1.20f, z = z, isTree = kindL == 1 || kindL == 2, propKind = kindL))
+                streetProps.add(StreetProp(x = 1.20f, z = z + 2.7f, isTree = kindR == 1 || kindR == 2, propKind = kindR))
             }
         }
+        leftBuildingWrapCounter = countPerSide
+        rightBuildingWrapCounter = countPerSide
+        propWrapCounter = countPerSide
     }
 
     private fun updateCityScenery(dt: Float, forwardSpeed: Float) {
@@ -1398,11 +1788,21 @@ class GameEngine(
         val loopLen = 18 * 5.4f
         for (b in buildings) {
             b.z -= dz
-            if (b.z < -4.0f) b.z += loopLen
+            if (b.z < -4.0f) {
+                b.z += loopLen
+                val side = if (b.x < 0f) -1f else 1f
+                val idx = if (side < 0f) leftBuildingWrapCounter++ else rightBuildingWrapCounter++
+                configureScenerySlot(b, side, spawningZone, idx)
+            }
         }
         for (prop in streetProps) {
             prop.z -= dz
-            if (prop.z < -2.0f) prop.z += loopLen
+            if (prop.z < -2.0f) {
+                prop.z += loopLen
+                val kind = pickPropKind(spawningZone, propWrapCounter++)
+                prop.propKind = kind
+                prop.isTree = (kind == 1 || kind == 2)
+            }
         }
     }
 
@@ -1440,6 +1840,7 @@ class GameEngine(
             puzzlesSolved = puzzlesSolved,
             currentCity = currentCityId,
             nextCity = upcomingCityId,
+            currentZone = currentZone,
             cityLegProgress = legProg,
             citiesVisitedThisRun = citiesVisitedThisRun,
             activePowerUps = activePows,
