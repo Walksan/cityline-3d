@@ -28,11 +28,11 @@ class City3DRenderer(
 
     private var nativeHandle: Long = 0L
 
-    private val headerBuf = FloatArray(46)
+    private val headerBuf = FloatArray(56)
     private val paletteBuf = IntArray(26)
     private val buildingsBuf = FloatArray(64 * 9)
     private val propsBuf = FloatArray(64 * 3)
-    private val obstaclesBuf = FloatArray(48 * 9)
+    private val obstaclesBuf = FloatArray(48 * 13)
     private val coinsBuf = FloatArray(96 * 5)
     private val powerUpsBuf = FloatArray(16 * 5)
     private val rampsBuf = FloatArray(12 * 5)
@@ -150,6 +150,16 @@ class City3DRenderer(
         if (p.shieldCount < prevShield && engine.phase == GamePhase.PLAYING) {
             NativeEngineBridge.nativeEmitBurst(nativeHandle, 1, p.x, p.y + 0.4f, PerspectiveProjector.PLAYER_Z, pal.vehicleBodyA, pal.barricadeYellow)
         }
+        while (engine.pendingImpactEvents.isNotEmpty()) {
+            val ev = engine.pendingImpactEvents.removeFirst()
+            NativeEngineBridge.nativeEmitPhysicsImpact(
+                nativeHandle,
+                ev.kind.ordinal,
+                ev.x, ev.y, ev.z,
+                ev.vx, ev.vy, ev.vz,
+                ev.colA, ev.colB
+            )
+        }
         prevRunCoins = engine.runCoins
         prevPuzzles = engine.puzzlesSolved
         prevShield = p.shieldCount
@@ -159,6 +169,7 @@ class City3DRenderer(
         val tGate = engine.activeTransitGate
         val bGate = engine.activeBorderGate
         val boss = engine.bossDrone
+        val cr = engine.crashState
         headerBuf[0] = dt
         headerBuf[1] = engine.worldTime
         headerBuf[2] = engine.roadScroll
@@ -203,8 +214,18 @@ class City3DRenderer(
         headerBuf[41] = engine.currentZone.ordinal.toFloat()
         headerBuf[42] = engine.spawningZone.ordinal.toFloat()
         headerBuf[43] = engine.zoneTransitionZ
-        headerBuf[44] = 0f
-        headerBuf[45] = 0f
+        headerBuf[44] = if (cr.active) 1f else 0f
+        headerBuf[45] = cr.x
+        headerBuf[46] = cr.y
+        headerBuf[47] = cr.z
+        headerBuf[48] = cr.pitchDeg
+        headerBuf[49] = cr.yawDeg
+        headerBuf[50] = cr.rollDeg
+        headerBuf[51] = cr.elapsed
+        headerBuf[52] = cr.timeScale
+        headerBuf[53] = cr.vx
+        headerBuf[54] = cr.vz
+        headerBuf[55] = 0f
 
         paletteBuf[0] = pal.skyTop
         paletteBuf[1] = pal.skyMid
@@ -261,8 +282,8 @@ class City3DRenderer(
 
         var oCount = 0
         for (o in engine.obstacles) {
-            if (o.shattered || oCount >= 48) continue
-            val off = oCount * 9
+            if ((o.shattered && !o.isPhysicsActive) || oCount >= 48) continue
+            val off = oCount * 13
             obstaclesBuf[off] = o.kind.ordinal.toFloat()
             obstaclesBuf[off + 1] = o.x
             obstaclesBuf[off + 2] = o.z
@@ -276,6 +297,10 @@ class City3DRenderer(
                 ObstacleKind.STEAM_VENT, ObstacleKind.RAIL_CROSSING -> o.activeState
                 else -> 0f
             }
+            obstaclesBuf[off + 9] = o.py
+            obstaclesBuf[off + 10] = o.rotX
+            obstaclesBuf[off + 11] = o.rotY
+            obstaclesBuf[off + 12] = o.rotZ
             oCount++
         }
 

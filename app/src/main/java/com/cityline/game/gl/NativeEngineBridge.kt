@@ -41,6 +41,20 @@ object NativeEngineBridge {
     )
 
     @JvmStatic
+    external fun nativeEmitPhysicsImpact(
+        handle: Long,
+        kind: Int,
+        x: Float,
+        y: Float,
+        z: Float,
+        vx: Float,
+        vy: Float,
+        vz: Float,
+        colA: Int,
+        colB: Int
+    )
+
+    @JvmStatic
     external fun nativeRenderFrame(
         handle: Long,
         header: FloatArray,

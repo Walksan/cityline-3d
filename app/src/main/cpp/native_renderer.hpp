@@ -55,6 +55,7 @@ public:
 
         meshes_.init();
         particles_.reset();
+        debris_.reset();
         cacheUniforms();
         texturesReady_ = false;
     }
@@ -119,6 +120,24 @@ public:
         }
     }
 
+    void emitPhysicsImpact(
+        int kind, float x, float y, float z,
+        float vx, float vy, float vz,
+        int colA, int colB
+    ) {
+        float glZ = -z;
+        float glVz = -vz;
+        if (kind == 0) {
+            debris_.emitCraftWreck(x, y, glZ, vx, vy, glVz, colA, colB, particles_);
+        } else if (kind == 1) {
+            debris_.emitObstacleSmash(x, y, glZ, vx, vy, glVz, colA, colB, particles_);
+        } else if (kind == 2) {
+            debris_.emitBounceSparks(x, y, glZ, vx, glVz, colA, colB, particles_);
+        } else {
+            debris_.emitSteamBlast(x, y, glZ, colA, colB, particles_);
+        }
+    }
+
     int activeParticleCount() const { return particles_.activeCount; }
 
     void renderFrame(
@@ -177,14 +196,30 @@ public:
         const int   zoneCurrent      = std::clamp(static_cast<int>(header[41]), 0, 5);
         const int   zoneNext         = std::clamp(static_cast<int>(header[42]), 0, 5);
         const float zoneTransZ       = header[43];
+        const int   crashActive      = static_cast<int>(header[44]);
+        const float crashX           = header[45];
+        const float crashY           = header[46];
+        const float crashZ           = header[47];
+        const float crashPitch       = header[48];
+        const float crashYaw         = header[49];
+        const float crashRoll        = header[50];
+        const float crashElapsed     = header[51];
+        const float crashTimeScale   = std::clamp(header[52], 0.1f, 1.0f);
+        const float crashVx          = header[53];
+        const float crashVz          = header[54];
 
         const int   thrusterHex      = palette[24];
         const int   hangarThrustHex  = palette[25];
 
-        if (isPlaying > 0 && hangarActive == 0) {
+        float physDt = (crashActive > 0) ? (dt * crashTimeScale) : dt;
+        if (isPlaying > 0 && hangarActive == 0 && crashActive == 0) {
             particles_.emitThrusterStream(playerX, playerY, -playerZ, bankAngle, thrusterHex, hasTurbo > 0, quality);
+        } else if (crashActive > 0 && crashElapsed < 2.2f) {
+            particles_.emitCrashTrail(crashX, crashY, -crashZ, crashVx, -crashVz, quality);
         }
-        particles_.update(dt, (isPlaying > 0 && hangarActive == 0) ? speed : 0.0f);
+        float physSpeed = (hangarActive == 0 && (isPlaying > 0 || crashActive > 0)) ? speed : 0.0f;
+        particles_.update(physDt, physSpeed);
+        debris_.update(physDt, physSpeed, particles_);
 
         const bool useBloomPipeline = (quality >= 1) && fboReady_;
         if (useBloomPipeline) {
@@ -198,9 +233,9 @@ public:
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
         // 1. Sky Dome
-        drawSkyDome(palette, hangarActive > 0 ? 0.0f : playerX, rainIntensity, blackout, worldTime);
+        drawSkyDome(palette, hangarActive > 0 ? 0.0f : (crashActive > 0 ? crashX : playerX), rainIntensity, blackout, worldTime);
 
-        // 2. Dynamic 3D Camera (Hangar Showroom vs Chase Gameplay)
+        // 2. Dynamic 3D Camera (Hangar Showroom vs Cinematic Crash Cam vs Chase Gameplay)
         float aspect = static_cast<float>(viewW_) / static_cast<float>(viewH_);
         float speedNorm = std::clamp((speed - 18.8f) / 18.5f, 0.0f, 1.0f);
 
@@ -215,6 +250,23 @@ public:
             view = Mat4::lookAt(
                 {camX, camY, camZ},
                 {0.0f, 0.24f, -3.20f},
+                {0.0f, 1.0f, 0.0f}
+            );
+        } else if (crashActive > 0) {
+            float t = std::clamp(crashElapsed * 2.0f, 0.0f, 1.0f);
+            float fov = 58.0f + (1.0f - t) * 7.0f;
+            proj = Mat4::perspective(fov, aspect, 0.30f, 135.0f);
+            float shakeAmp = shakeIntensity * 0.16f;
+            float shakeX = (shakeAmp > 0.002f) ? std::sin(worldTime * 58.0f) * shakeAmp : 0.0f;
+            float shakeY = (shakeAmp > 0.002f) ? std::cos(worldTime * 64.0f) * shakeAmp * 0.7f : 0.0f;
+            float orbit = crashElapsed * 0.45f;
+            float targetGlZ = -crashZ;
+            camX = crashX * 0.60f + std::sin(orbit) * (1.25f * t) + shakeX;
+            camY = 1.92f - 0.46f * t + crashY * 0.42f + shakeY;
+            camZ = targetGlZ + 2.95f + 0.90f * t;
+            view = Mat4::lookAt(
+                {camX, camY, camZ},
+                {crashX, crashY + 0.22f, targetGlZ},
                 {0.0f, 1.0f, 0.0f}
             );
         } else {
@@ -401,84 +453,89 @@ public:
                 drawMesh(meshes_.unitBox, trsBox(rx, rh + 0.02f, glZ - rl * 0.48f, hw * 1.85f, 0.06f, 0.12f), 3, stripCol);
             }
 
-            // 8b. All 11 Obstacle Types (Vehicles, Barricades, Overheads, Boss Mines, Double-Decker, Wrecking Ball, Steam, Containers, Cones, Rail Crossing)
+            // 8b. All 11 Obstacle Types with Full 3D Rigid-Body Physics Transform (Stride 13)
             static constexpr uint32_t kContCols[4] = {0xFFC83E37u, 0xFF1D6F8Au, 0xFFD98A2Bu, 0xFF2B4C6Fu};
             for (int i = 0; i < oCount; ++i) {
-                const float* o = obstacles + i * 9;
+                const float* o = obstacles + i * 13;
                 int kind = static_cast<int>(o[0]);
                 float ox = o[1], oz = -o[2], hw = o[3], oh = o[4], bottomClear = o[5], od = o[6];
                 int colorVar = static_cast<int>(o[7]);
                 float extra = o[8];
-                if (o[2] < -2.0f || o[2] > 84.0f) continue;
+                float py = o[9], rotX = o[10], rotY = o[11], rotZ = o[12];
+                if (o[2] < -4.5f || o[2] > 88.0f) continue;
+
+                bool tumbling = (py > 0.001f || std::abs(rotX) + std::abs(rotY) + std::abs(rotZ) > 0.05f);
+                if (tumbling) {
+                    float pivotY = oh * 0.5f;
+                    obsXform_ = mul(Mat4::translate(ox, py + pivotY, oz),
+                                mul(Mat4::rotateY(rotY),
+                                mul(Mat4::rotateX(rotX),
+                                mul(Mat4::rotateZ(rotZ), Mat4::translate(-ox, -pivotY, -oz)))));
+                } else {
+                    obsXform_ = Mat4::identity();
+                }
+                float shadowScale = std::clamp(1.0f - py * 0.22f, 0.25f, 1.0f);
 
                 if (kind == 0 || kind == 3) {
                     int vCol = (colorVar == 0) ? palette[18] : palette[19];
-                    drawMesh(meshes_.octaSphere, trsBox(ox, 0.015f, oz, hw * 2.25f, 0.01f, od * 1.08f), 3, 0x77000000);
-                    drawMesh(meshes_.cityVehicle, trsBox(ox, 0.0f, oz, hw * 2.0f, oh, od), 4, vCol);
+                    drawMesh(meshes_.octaSphere, trsBox(ox, 0.015f, oz, hw * 2.25f * shadowScale, 0.01f, od * 1.08f * shadowScale), 3, 0x77000000);
+                    drawObsMesh(meshes_.cityVehicle, trsBox(ox, 0.0f, oz, hw * 2.0f, oh, od), 4, vCol);
                     float fz = oz + od * 0.51f;
-                    drawMesh(meshes_.unitBox, trsBox(ox - hw * 0.62f, oh * 0.34f, fz, 0.095f, 0.085f, 0.04f), 3, 0xFFFFF6C8);
-                    drawMesh(meshes_.unitBox, trsBox(ox + hw * 0.62f, oh * 0.34f, fz, 0.095f, 0.085f, 0.04f), 3, 0xFFFFF6C8);
+                    drawObsMesh(meshes_.unitBox, trsBox(ox - hw * 0.62f, oh * 0.34f, fz, 0.095f, 0.085f, 0.04f), 3, 0xFFFFF6C8);
+                    drawObsMesh(meshes_.unitBox, trsBox(ox + hw * 0.62f, oh * 0.34f, fz, 0.095f, 0.085f, 0.04f), 3, 0xFFFFF6C8);
                 } else if (kind == 1) {
-                    drawMesh(meshes_.unitBox, trsBox(ox - hw + 0.08f, 0.0f, oz, 0.08f, oh, 0.12f), 0, palette[21]);
-                    drawMesh(meshes_.unitBox, trsBox(ox + hw - 0.08f, 0.0f, oz, 0.08f, oh, 0.12f), 0, palette[21]);
-                    drawMesh(meshes_.unitBox, trsBox(ox, 0.14f, oz, hw * 2.0f, oh - 0.14f, od * 0.72f), 0, palette[20]);
-                    drawMesh(meshes_.octaSphere, trsBox(ox - hw + 0.08f, oh + 0.04f, oz, 0.09f, 0.08f, 0.09f), 3, 0xFFFF4D5A);
-                    drawMesh(meshes_.octaSphere, trsBox(ox + hw - 0.08f, oh + 0.04f, oz, 0.09f, 0.08f, 0.09f), 3, 0xFFFF4D5A);
+                    drawObsMesh(meshes_.unitBox, trsBox(ox - hw + 0.08f, 0.0f, oz, 0.08f, oh, 0.12f), 0, palette[21]);
+                    drawObsMesh(meshes_.unitBox, trsBox(ox + hw - 0.08f, 0.0f, oz, 0.08f, oh, 0.12f), 0, palette[21]);
+                    drawObsMesh(meshes_.unitBox, trsBox(ox, 0.14f, oz, hw * 2.0f, oh - 0.14f, od * 0.72f), 0, palette[20]);
+                    drawObsMesh(meshes_.octaSphere, trsBox(ox - hw + 0.08f, oh + 0.04f, oz, 0.09f, 0.08f, 0.09f), 3, 0xFFFF4D5A);
+                    drawObsMesh(meshes_.octaSphere, trsBox(ox + hw - 0.08f, oh + 0.04f, oz, 0.09f, 0.08f, 0.09f), 3, 0xFFFF4D5A);
                 } else if (kind == 4) {
                     // Boss-dropped Glowing Plasma Laser Mine
                     float pulse = 0.85f + 0.22f * std::sin(worldTime * 15.0f + ox * 4.0f);
-                    drawMesh(meshes_.cylinder, trsBox(ox, 0.0f, oz, hw * 1.9f, 0.14f, hw * 1.9f), 4, 0xFF1A2233);
+                    drawObsMesh(meshes_.cylinder, trsBox(ox, 0.0f, oz, hw * 1.9f, 0.14f, hw * 1.9f), 4, 0xFF1A2233);
                     int coreCol = (std::sin(worldTime * 18.0f) > 0.0f) ? 0xFFFF2A3C : 0xFFFF9F1C;
-                    drawMesh(meshes_.octaSphere, trsBox(ox, 0.26f, oz, 0.28f * pulse, 0.28f * pulse, 0.28f * pulse), 3, coreCol);
+                    drawObsMesh(meshes_.octaSphere, trsBox(ox, 0.26f, oz, 0.28f * pulse, 0.28f * pulse, 0.28f * pulse), 3, coreCol);
                     Mat4 ringM = mul(Mat4::translate(ox, 0.04f, oz),
                                  mul(Mat4::rotateX(90.0f), Mat4::scale(hw * 1.25f * pulse, hw * 1.25f * pulse, 0.22f)));
-                    drawMesh(meshes_.ringTorus, ringM, 3, 0xCCFF2A3C);
+                    drawObsMesh(meshes_.ringTorus, ringM, 3, 0xCCFF2A3C);
                 } else if (kind == 5) {
                     // DOUBLE_DECKER_BUS: tall two-story transit bus with panoramic window bands
                     int bCol = (colorVar == 0) ? static_cast<int>(0xFFD62828u) : palette[19];
                     float w = hw * 2.0f;
-                    drawMesh(meshes_.octaSphere, trsBox(ox, 0.015f, oz, w * 1.15f, 0.01f, od * 1.06f), 3, 0x77000000);
-                    drawMesh(meshes_.unitBox, trsBox(ox, 0.08f, oz, w, oh - 0.08f, od), 4, bCol);
-                    // White divider trim between lower & upper decks
-                    drawMesh(meshes_.unitBox, trsBox(ox, oh * 0.48f, oz, w * 1.03f, 0.08f, od * 1.02f), 0, 0xFFF4F6FA);
-                    // Tinted lower & upper panoramic window wraps
-                    drawMesh(meshes_.unitBox, trsBox(ox, oh * 0.26f, oz, w * 1.02f, oh * 0.16f, od * 0.88f), 0, 0xFF182638);
-                    drawMesh(meshes_.unitBox, trsBox(ox, oh * 0.65f, oz, w * 1.02f, oh * 0.22f, od * 0.90f), 0, 0xFF182638);
-                    // Front illuminated window panes & destination LED sign
+                    drawMesh(meshes_.octaSphere, trsBox(ox, 0.015f, oz, w * 1.15f * shadowScale, 0.01f, od * 1.06f * shadowScale), 3, 0x77000000);
+                    drawObsMesh(meshes_.unitBox, trsBox(ox, 0.08f, oz, w, oh - 0.08f, od), 4, bCol);
+                    drawObsMesh(meshes_.unitBox, trsBox(ox, oh * 0.48f, oz, w * 1.03f, 0.08f, od * 1.02f), 0, 0xFFF4F6FA);
+                    drawObsMesh(meshes_.unitBox, trsBox(ox, oh * 0.26f, oz, w * 1.02f, oh * 0.16f, od * 0.88f), 0, 0xFF182638);
+                    drawObsMesh(meshes_.unitBox, trsBox(ox, oh * 0.65f, oz, w * 1.02f, oh * 0.22f, od * 0.90f), 0, 0xFF182638);
                     float fz = oz + od * 0.51f;
-                    drawMesh(meshes_.unitBox, trsBox(ox, oh * 0.68f, fz, w * 0.82f, oh * 0.14f, 0.04f), 3, 0xFFFFE5A8);
-                    drawMesh(meshes_.unitBox, trsBox(ox, oh * 0.51f, fz, w * 0.60f, 0.07f, 0.04f), 3, 0xFFFFB703);
-                    drawMesh(meshes_.unitBox, trsBox(ox - hw * 0.65f, 0.26f, fz, 0.10f, 0.08f, 0.04f), 3, 0xFFFFF6C8);
-                    drawMesh(meshes_.unitBox, trsBox(ox + hw * 0.65f, 0.26f, fz, 0.10f, 0.08f, 0.04f), 3, 0xFFFFF6C8);
-                    // Rooftop AC pods
-                    drawMesh(meshes_.unitBox, trsBox(ox, oh, oz - od * 0.18f, w * 0.55f, 0.10f, 0.45f), 0, 0xFFD9DEE6);
-                    drawMesh(meshes_.unitBox, trsBox(ox, oh, oz + od * 0.22f, w * 0.48f, 0.08f, 0.36f), 0, 0xFFD9DEE6);
+                    drawObsMesh(meshes_.unitBox, trsBox(ox, oh * 0.68f, fz, w * 0.82f, oh * 0.14f, 0.04f), 3, 0xFFFFE5A8);
+                    drawObsMesh(meshes_.unitBox, trsBox(ox, oh * 0.51f, fz, w * 0.60f, 0.07f, 0.04f), 3, 0xFFFFB703);
+                    drawObsMesh(meshes_.unitBox, trsBox(ox - hw * 0.65f, 0.26f, fz, 0.10f, 0.08f, 0.04f), 3, 0xFFFFF6C8);
+                    drawObsMesh(meshes_.unitBox, trsBox(ox + hw * 0.65f, 0.26f, fz, 0.10f, 0.08f, 0.04f), 3, 0xFFFFF6C8);
+                    drawObsMesh(meshes_.unitBox, trsBox(ox, oh, oz - od * 0.18f, w * 0.55f, 0.10f, 0.45f), 0, 0xFFD9DEE6);
+                    drawObsMesh(meshes_.unitBox, trsBox(ox, oh, oz + od * 0.22f, w * 0.48f, 0.08f, 0.36f), 0, 0xFFD9DEE6);
                 } else if (kind == 6) {
                     // WRECKING_BALL: Overhead steel crane gantry + swinging iron cable + spiked iron pendulum ball
                     float pivotX = extra;
                     float ballY = bottomClear + (oh - bottomClear) * 0.5f;
-                    // Side crane columns & top beam
-                    drawMesh(meshes_.unitBox, trsBox(-1.18f, 0.0f, oz, 0.16f, 3.85f, 0.22f), 0, 0xFF28323E);
-                    drawMesh(meshes_.unitBox, trsBox(1.18f, 0.0f, oz, 0.16f, 3.85f, 0.22f), 0, 0xFF28323E);
-                    drawMesh(meshes_.unitBox, trsBox(0.0f, 3.62f, oz, 2.52f, 0.24f, 0.26f), 0, 0xFFE9A825);
-                    drawMesh(meshes_.unitBox, trsBox(0.0f, 3.58f, oz + 0.14f, 2.40f, 0.08f, 0.04f), 3, 0xFFFFD43B);
-                    // Pivot hub
-                    drawMesh(meshes_.cylinder, trsBox(pivotX, 3.45f, oz, 0.18f, 0.20f, 0.18f), 4, 0xFF1A222E);
-                    // Aligned swinging steel cable
-                    drawSegment({pivotX, 3.52f, oz}, {ox, ballY + 0.20f, oz}, 0.036f, 0, 0xFF1A2029);
-                    // Shadow beneath swinging ball
-                    drawMesh(meshes_.octaSphere, trsBox(ox, 0.015f, oz, hw * 2.1f, 0.01f, hw * 2.1f), 3, 0x77000000);
-                    // Heavy dark iron ball with glowing amber hazard band
-                    drawMesh(meshes_.octaSphere, trsBox(ox, ballY, oz, hw * 2.15f, (oh - bottomClear) * 0.92f, hw * 2.15f), 4, 0xFF242B36);
+                    if (!tumbling) {
+                        drawMesh(meshes_.unitBox, trsBox(-1.18f, 0.0f, oz, 0.16f, 3.85f, 0.22f), 0, 0xFF28323E);
+                        drawMesh(meshes_.unitBox, trsBox(1.18f, 0.0f, oz, 0.16f, 3.85f, 0.22f), 0, 0xFF28323E);
+                        drawMesh(meshes_.unitBox, trsBox(0.0f, 3.62f, oz, 2.52f, 0.24f, 0.26f), 0, 0xFFE9A825);
+                        drawMesh(meshes_.unitBox, trsBox(0.0f, 3.58f, oz + 0.14f, 2.40f, 0.08f, 0.04f), 3, 0xFFFFD43B);
+                        drawMesh(meshes_.cylinder, trsBox(pivotX, 3.45f, oz, 0.18f, 0.20f, 0.18f), 4, 0xFF1A222E);
+                        drawSegment({pivotX, 3.52f, oz}, {ox, ballY + 0.20f, oz}, 0.036f, 0, 0xFF1A2029);
+                    }
+                    drawMesh(meshes_.octaSphere, trsBox(ox, 0.015f, oz, hw * 2.1f * shadowScale, 0.01f, hw * 2.1f * shadowScale), 3, 0x77000000);
+                    drawObsMesh(meshes_.octaSphere, trsBox(ox, ballY, oz, hw * 2.15f, (oh - bottomClear) * 0.92f, hw * 2.15f), 4, 0xFF242B36);
                     Mat4 bandM = mul(Mat4::translate(ox, ballY, oz),
                                  mul(Mat4::rotateX(90.0f), Mat4::scale(hw * 1.15f, hw * 1.15f, 0.18f)));
-                    drawMesh(meshes_.ringTorus, bandM, 3, 0xFFFF9F1C);
+                    drawObsMesh(meshes_.ringTorus, bandM, 3, 0xFFFF9F1C);
                 } else if (kind == 7) {
                     // STEAM_VENT: Heavy manhole grate + warning pulse + towering lethal vertical steam jet
                     float state = extra;
                     drawMesh(meshes_.cylinder, trsBox(ox, 0.0f, oz, hw * 2.1f, 0.06f, hw * 2.1f), 4, 0xFF2A323D);
                     if (state > 0.02f && state < 0.55f) {
-                        // Telegraph warning pulse ring (safe to cross!)
                         float warn = 0.72f + 0.28f * std::sin(worldTime * 22.0f);
                         Mat4 wRing = mul(Mat4::translate(ox, 0.05f, oz),
                                      mul(Mat4::rotateX(90.0f), Mat4::scale(hw * 1.2f * warn, hw * 1.2f * warn, 0.18f)));
@@ -486,14 +543,13 @@ public:
                         float puffY = 0.10f + std::fmod(worldTime * 1.8f, 0.35f);
                         drawMesh(meshes_.octaSphere, trsBox(ox, puffY, oz, 0.18f, 0.14f, 0.18f), 3, 0xAAFFE5A8);
                     } else if (state >= 0.55f) {
-                        // Active roaring lethal vertical steam/plasma jet!
                         float jFlick = 0.90f + 0.18f * std::sin(worldTime * 34.0f + ox * 5.0f);
                         drawMesh(meshes_.cylinder, trsBox(ox, 0.04f, oz, hw * 1.35f * jFlick, oh, hw * 1.35f * jFlick), 3, 0xCCE0F7FF);
                         drawMesh(meshes_.cylinder, trsBox(ox, 0.04f, oz, hw * 0.85f, oh * 0.92f, hw * 0.85f), 3, 0xFFFFFFFF);
                         for (int k = 0; k < 3; ++k) {
-                            float py = std::fmod(worldTime * 3.8f + k * 0.55f, oh);
-                            float ps = 0.28f + (py / oh) * 0.32f;
-                            drawMesh(meshes_.octaSphere, trsBox(ox, py + 0.15f, oz, ps, ps * 0.85f, ps), 3, 0xBBFFFFFF);
+                            float puffH = std::fmod(worldTime * 3.8f + k * 0.55f, oh);
+                            float ps = 0.28f + (puffH / oh) * 0.32f;
+                            drawMesh(meshes_.octaSphere, trsBox(ox, puffH + 0.15f, oz, ps, ps * 0.85f, ps), 3, 0xBBFFFFFF);
                         }
                         Mat4 baseRing = mul(Mat4::translate(ox, 0.06f, oz),
                                         mul(Mat4::rotateX(90.0f), Mat4::scale(hw * 1.25f, hw * 1.25f, 0.22f)));
@@ -505,27 +561,24 @@ public:
                     // CONTAINER_STACK: Massive corrugated harbor cargo stack
                     int cCol = static_cast<int>(kContCols[std::clamp(colorVar, 0, 3)]);
                     float w = hw * 2.0f;
-                    drawMesh(meshes_.octaSphere, trsBox(ox, 0.015f, oz, w * 1.12f, 0.01f, od * 1.06f), 3, 0x77000000);
-                    drawMesh(meshes_.unitBox, trsBox(ox, 0.0f, oz, w, 0.95f, od), 0, cCol);
-                    // Lower hazard bumper stripe
-                    drawMesh(meshes_.unitBox, trsBox(ox, 0.04f, oz + od * 0.51f, w * 0.96f, 0.12f, 0.04f), 3, 0xFFFFB703);
-                    // Corner steel frame posts
+                    drawMesh(meshes_.octaSphere, trsBox(ox, 0.015f, oz, w * 1.12f * shadowScale, 0.01f, od * 1.06f * shadowScale), 3, 0x77000000);
+                    drawObsMesh(meshes_.unitBox, trsBox(ox, 0.0f, oz, w, 0.95f, od), 0, cCol);
+                    drawObsMesh(meshes_.unitBox, trsBox(ox, 0.04f, oz + od * 0.51f, w * 0.96f, 0.12f, 0.04f), 3, 0xFFFFB703);
                     for (float sx : {-hw + 0.04f, hw - 0.04f}) {
-                        drawMesh(meshes_.unitBox, trsBox(ox + sx, 0.0f, oz + od * 0.48f, 0.08f, oh, 0.08f), 0, 0xFF202833);
+                        drawObsMesh(meshes_.unitBox, trsBox(ox + sx, 0.0f, oz + od * 0.48f, 0.08f, oh, 0.08f), 0, 0xFF202833);
                     }
-                    // Stacked upper container
                     int topCol = static_cast<int>(kContCols[(colorVar + 2) & 3]);
                     float topShift = (colorVar >= 2) ? 0.12f : 0.0f;
-                    drawMesh(meshes_.unitBox, trsBox(ox, 0.96f, oz + topShift, w * 0.96f, oh - 0.96f, od * 0.90f), 0, topCol);
+                    drawObsMesh(meshes_.unitBox, trsBox(ox, 0.96f, oz + topShift, w * 0.96f, oh - 0.96f, od * 0.90f), 0, topCol);
                 } else if (kind == 9) {
                     // TRAFFIC_CONES: Row of 3 or 4 individual bright safety-orange highway cones
                     int nCones = (hw > 0.65f) ? 4 : 3;
                     for (int k = 0; k < nCones; ++k) {
                         float frac = (nCones == 1) ? 0.5f : static_cast<float>(k) / static_cast<float>(nCones - 1);
                         float cx = (ox - hw + 0.12f) + frac * (hw * 2.0f - 0.24f);
-                        drawMesh(meshes_.unitBox, trsBox(cx, 0.0f, oz, 0.20f, 0.05f, 0.20f), 0, 0xFF1F242B);
-                        drawMesh(meshes_.pyramid, trsBox(cx, 0.05f, oz, 0.18f, oh - 0.03f, 0.18f), 0, 0xFFFF6B1A);
-                        drawMesh(meshes_.unitBox, trsBox(cx, oh * 0.48f, oz, 0.12f, 0.06f, 0.12f), 3, 0xFFFFF8E8);
+                        drawObsMesh(meshes_.unitBox, trsBox(cx, 0.0f, oz, 0.20f, 0.05f, 0.20f), 0, 0xFF1F242B);
+                        drawObsMesh(meshes_.pyramid, trsBox(cx, 0.05f, oz, 0.18f, oh - 0.03f, 0.18f), 0, 0xFFFF6B1A);
+                        drawObsMesh(meshes_.unitBox, trsBox(cx, oh * 0.48f, oz, 0.12f, 0.06f, 0.12f), 3, 0xFFFFF8E8);
                     }
                 } else if (kind == 10) {
                     // RAIL_CROSSING: Twin signal posts with alternating red blinkers + hinged red/white boom arms
@@ -534,11 +587,10 @@ public:
                     bool blinkA = (std::sin(worldTime * 14.0f) > 0.0f);
                     for (float side : {-1.0f, 1.0f}) {
                         float postX = side * 1.04f;
-                        drawMesh(meshes_.unitBox, trsBox(postX, 0.0f, oz, 0.12f, 1.45f, 0.14f), 0, 0xFF28323E);
-                        drawMesh(meshes_.unitBox, trsBox(postX, 0.90f, oz, 0.16f, 0.12f, 0.18f), 0, 0xFFE9A825);
+                        drawObsMesh(meshes_.unitBox, trsBox(postX, 0.0f, oz, 0.12f, 1.45f, 0.14f), 0, 0xFF28323E);
+                        drawObsMesh(meshes_.unitBox, trsBox(postX, 0.90f, oz, 0.16f, 0.12f, 0.18f), 0, 0xFFE9A825);
                         int lCol = ((side < 0.0f) == blinkA) ? 0xFFFF2436 : 0xFF551118;
-                        drawMesh(meshes_.octaSphere, trsBox(postX, 1.38f, oz + 0.09f, 0.18f, 0.18f, 0.12f), 3, lCol);
-                        // Hinged barrier arm rotating down across half the avenue at bottomClear + 0.14
+                        drawObsMesh(meshes_.octaSphere, trsBox(postX, 1.38f, oz + 0.09f, 0.18f, 0.18f, 0.12f), 3, lCol);
                         float armLen = 1.02f;
                         float hingeY = bottomClear + 0.14f;
                         Mat4 armBase = mul(Mat4::translate(postX, hingeY, oz),
@@ -548,20 +600,20 @@ public:
                             float segX = dir * (0.12f + s * 0.24f);
                             int sCol = (s % 2 == 0) ? static_cast<int>(0xFFE63946u) : static_cast<int>(0xFFF8FAFCu);
                             Mat4 sm = mul(armBase, mul(Mat4::translate(segX, 0.0f, 0.0f), Mat4::scale(0.24f, 0.12f, 0.08f)));
-                            drawMesh(meshes_.unitBox, sm, 0, sCol);
+                            drawObsMesh(meshes_.unitBox, sm, 0, sCol);
                         }
                         Mat4 tipM = mul(armBase, mul(Mat4::translate(dir * armLen, 0.0f, 0.04f), Mat4::scale(0.11f, 0.11f, 0.11f)));
-                        drawMesh(meshes_.octaSphere, tipM, 3, 0xFFFF3848);
+                        drawObsMesh(meshes_.octaSphere, tipM, 3, 0xFFFF3848);
                     }
-                    // High warning strip above skim zone
-                    drawMesh(meshes_.unitBox, trsBox(ox, oh - 0.12f, oz + 0.05f, hw * 1.90f, 0.05f, 0.04f), 3, 0xFFFFD43B);
+                    drawObsMesh(meshes_.unitBox, trsBox(ox, oh - 0.12f, oz + 0.05f, hw * 1.90f, 0.05f, 0.04f), 3, 0xFFFFD43B);
                 } else {
-                    drawMesh(meshes_.unitBox, trsBox(ox - hw + 0.05f, 0.0f, oz, 0.10f, oh, 0.14f), 0, palette[21]);
-                    drawMesh(meshes_.unitBox, trsBox(ox + hw - 0.05f, 0.0f, oz, 0.10f, oh, 0.14f), 0, palette[21]);
-                    drawMesh(meshes_.unitBox, trsBox(ox, bottomClear, oz, hw * 2.0f, oh - bottomClear, od * 0.75f), 0, palette[12]);
-                    drawMesh(meshes_.unitBox, trsBox(ox, bottomClear, oz + od * 0.39f, hw * 1.92f, 0.075f, 0.04f), 3, 0xFFFFD43B);
+                    drawObsMesh(meshes_.unitBox, trsBox(ox - hw + 0.05f, 0.0f, oz, 0.10f, oh, 0.14f), 0, palette[21]);
+                    drawObsMesh(meshes_.unitBox, trsBox(ox + hw - 0.05f, 0.0f, oz, 0.10f, oh, 0.14f), 0, palette[21]);
+                    drawObsMesh(meshes_.unitBox, trsBox(ox, bottomClear, oz, hw * 2.0f, oh - bottomClear, od * 0.75f), 0, palette[12]);
+                    drawObsMesh(meshes_.unitBox, trsBox(ox, bottomClear, oz + od * 0.39f, hw * 1.92f, 0.075f, 0.04f), 3, 0xFFFFD43B);
                 }
             }
+            obsXform_ = Mat4::identity();
 
             // 8c. Floating 3D Golden Aerial Sky-Rings
             for (int i = 0; i < ringCount; ++i) {
@@ -651,17 +703,22 @@ public:
                 }
             }
 
-            // 14. Sculpted 3D Aerospace Hover-Craft with Real Carbon-Titanium Hull PBR Texture!
-            drawHoverCraft(playerX, playerY, -playerZ, bankAngle, pitchAngle, hoverPhase,
-                           isSliding > 0, shieldCount > 0, hasTurbo > 0, invulnTimer, craftStyle, thrusterHex, worldTime);
+            // 14. Sculpted 3D Aerospace Hover-Craft (Normal Flight vs Full 3D Rigid-Body Crash Tumble!)
+            if (crashActive > 0) {
+                drawCrashedHoverCraft(crashX, crashY, -crashZ, crashPitch, crashYaw, crashRoll,
+                                      crashElapsed, craftStyle, thrusterHex, worldTime);
+            } else {
+                drawHoverCraft(playerX, playerY, -playerZ, bankAngle, pitchAngle, hoverPhase,
+                               isSliding > 0, shieldCount > 0, hasTurbo > 0, invulnTimer, craftStyle, thrusterHex, worldTime);
+            }
         }
 
-        // 15. Native C++ 600-Particle Physics + Rain
+        // 15. Native C++ 600-Particle Physics + 96 Rigid-Body 3D Debris Chunks + Rain
         drawNativeParticlesAndRain(hangarActive > 0 ? 0.0f : rainIntensity, worldTime, quality);
 
         // 16. Multi-Pass HDR Bloom + ACES Filmic Composite + Speed Chromatic Warp
         if (useBloomPipeline) {
-            float speedWarp = (hangarActive > 0) ? 0.0f : ((hasTurbo > 0) ? 0.95f : (speedNorm * 0.35f));
+            float speedWarp = (hangarActive > 0 || crashActive > 0) ? 0.0f : ((hasTurbo > 0) ? 0.95f : (speedNorm * 0.35f));
             float bloomStr = (hangarActive > 0) ? 0.48f : ((quality == 2) ? (0.56f + blackout * 0.36f) : 0.34f);
             runPostProcessingPass(bloomStr, speedWarp, flashColor, hangarActive > 0 ? 0.0f : flashAlpha, quality == 2);
         }
@@ -688,8 +745,10 @@ private:
 
     int viewW_ = 1080, viewH_ = 2400;
     Mat4 vp_ = Mat4::identity();
+    Mat4 obsXform_ = Mat4::identity();
     NativeMeshLibrary meshes_;
     NativeParticleSystem particles_;
+    NativeDebrisSystem debris_;
 
     GLint uSkyTop_, uSkyMid_, uSkyHorizon_, uSunColor_, uSunPos_, uAspect_, uSkyRain_, uSkyBlackout_, uSkyTime_;
     GLint uMvp_, uModel_, uTintColor_, uMatType_, uUseTextures_;
@@ -896,6 +955,35 @@ private:
             Mat4 dm = mul(Mat4::translate(px, py + 0.28f, pz),
                       mul(Mat4::rotateY(time * 55.0f), Mat4::scale(0.88f, 0.64f, 1.22f)));
             drawMesh(meshes_.octaSphere, dm, 5, domeCol);
+        }
+    }
+
+    /**
+     * Full 3D Rigid-Body Tumbling Hover-Craft after fatal collision:
+     * altitude-scaled asphalt shadow + 3-axis Euler tumble + sputtering dying sparks!
+     */
+    void drawCrashedHoverCraft(
+        float cx, float cy, float cz,
+        float pitchDeg, float yawDeg, float rollDeg,
+        float elapsed, int craftStyle, int thrusterHex, float time
+    ) {
+        float shScale = std::clamp(1.0f - cy * 0.25f, 0.30f, 1.0f);
+        drawMesh(meshes_.octaSphere, trsBox(cx, 0.015f, cz, 0.62f * shScale, 0.01f, 0.92f * shScale), 3, 0x77000000);
+
+        Mat4 rotM = mul(Mat4::rotateY(yawDeg), mul(Mat4::rotateX(pitchDeg), Mat4::rotateZ(rollDeg)));
+        Mat4 craftM = mul(Mat4::translate(cx, cy + 0.14f, cz),
+                      mul(rotM, Mat4::scale(0.88f, 0.88f, 0.94f)));
+        drawMesh(meshes_.hoverCrafts[craftStyle], craftM, 4, 0xFFD9C8C8);
+
+        // Sputtering damaged thruster spark burst in the first 1.5s of crash
+        if (elapsed < 1.5f && std::sin(time * 42.0f) > -0.15f) {
+            float flameLen = 0.24f * (1.0f - elapsed / 1.5f);
+            int sputterCol = (std::sin(time * 28.0f) > 0.0f) ? static_cast<int>(0xFFFF6B1Au) : thrusterHex;
+            Mat4 fm = mul(Mat4::translate(cx, cy + 0.14f, cz),
+                      mul(rotM,
+                      mul(Mat4::translate(0.08f, 0.14f, 0.44f),
+                          Mat4::scale(0.11f, 0.11f, flameLen + 0.10f))));
+            drawMesh(meshes_.octaSphere, fm, 3, sputterCol);
         }
     }
 
@@ -1380,6 +1468,22 @@ private:
     }
 
     void drawNativeParticlesAndRain(float rain, float time, int quality) {
+        // 3D Rigid-Body Tumbling Debris Chunks (detached wings, armor plates, shattered panels)
+        int maxChunks = (quality == 0) ? 32 : ((quality == 1) ? 64 : NativeDebrisSystem::kMaxChunks);
+        int chunksDrawn = 0;
+        for (const auto& c : debris_.pool) {
+            if (!c.active) continue;
+            if (chunksDrawn++ >= maxChunks) break;
+            float fade = std::clamp((c.maxLife - c.life) * 2.5f, 0.0f, 1.0f);
+            if (fade <= 0.02f) continue;
+            Mat4 m = mul(Mat4::translate(c.x, c.y, c.z),
+                     mul(Mat4::rotateY(c.ry),
+                     mul(Mat4::rotateX(c.rx),
+                     mul(Mat4::rotateZ(c.rz),
+                         Mat4::scale(c.sx * fade, c.sy * fade, c.sz * fade)))));
+            drawMesh(meshes_.unitBox, m, c.matType, c.colorArgb);
+        }
+
         int maxDraw = (quality == 0) ? 120 : ((quality == 1) ? 300 : NativeParticleSystem::kMaxParticles);
         int drawn = 0;
         for (const auto& p : particles_.pool) {
@@ -1453,6 +1557,10 @@ private:
 
         glEnable(GL_BLEND);
         glEnable(GL_DEPTH_TEST);
+    }
+
+    void drawObsMesh(const GlMesh& mesh, const Mat4& localModel, int matType, int argb) {
+        drawMesh(mesh, mul(obsXform_, localModel), matType, argb);
     }
 
     void drawMesh(const GlMesh& mesh, const Mat4& model, int matType, int argb) {

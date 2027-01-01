@@ -171,6 +171,8 @@ class MainActivity : ComponentActivity() {
                 GameEvent.MISSION_SET_COMPLETE, GameEvent.RANDOM_EVENT_CLEAR,
                 GameEvent.BOSS_ESCAPED, GameEvent.ACHIEVEMENT_CLAIMED -> vibrate(28L, 155)
                 GameEvent.BOSS_LOCK_FIRE -> vibrate(22L, 130)
+                GameEvent.OBSTACLE_SMASH -> vibrate(26L, 165)
+                GameEvent.CRASH_BOUNCE -> vibrate(34L, 185)
                 GameEvent.SHIELD_BREAK, GameEvent.PUZZLE_FAIL, GameEvent.CRASH_OFFER_REVIVE -> vibrate(48L, 210)
                 GameEvent.GAME_OVER -> vibrate(75L, 240)
                 else -> Unit

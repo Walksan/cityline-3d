@@ -10,12 +10,14 @@ import com.cityline.game.model.Cities
 import com.cityline.game.model.CityId
 import com.cityline.game.model.CityPalette
 import com.cityline.game.model.Coin
+import com.cityline.game.model.CrashPhysicsState
 import com.cityline.game.model.DistrictZone
 import com.cityline.game.model.GameEvent
 import com.cityline.game.model.GamePhase
 import com.cityline.game.model.GameSettings
 import com.cityline.game.model.HoverCraftModel
 import com.cityline.game.model.HudSnapshot
+import com.cityline.game.model.ImpactBurstKind
 import com.cityline.game.model.JumpRamp
 import com.cityline.game.model.MissionFactory
 import com.cityline.game.model.MissionKind
@@ -23,6 +25,7 @@ import com.cityline.game.model.Obstacle
 import com.cityline.game.model.ObstacleKind
 import com.cityline.game.model.Particle
 import com.cityline.game.model.ParticleShape
+import com.cityline.game.model.PhysicsImpactEvent
 import com.cityline.game.model.PlayerProfile
 import com.cityline.game.model.PlayerState
 import com.cityline.game.model.PowerUpPickup
@@ -44,9 +47,12 @@ import com.cityline.game.puzzle.PuzzleGenerator
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.math.sqrt
 import kotlin.random.Random
 
 /**
@@ -100,6 +106,8 @@ class GameEngine(
     val streetProps = mutableListOf<StreetProp>()
     val treasureDrone = TreasureDrone()
     val bossDrone = BossDroneState()
+    val crashState = CrashPhysicsState()
+    val pendingImpactEvents = ArrayDeque<PhysicsImpactEvent>()
 
     // Live 3D Hangar Showcase turntable state!
     var hangarShowcaseActive: Boolean = false
@@ -342,6 +350,12 @@ class GameEngine(
         treasureDrone.active = false
         bossDrone.active = false
         bossDrone.lockTimer = 0f
+        crashState.active = false
+        crashState.elapsed = 0f
+        crashState.bounceCount = 0
+        crashState.timeScale = 1f
+        crashState.groundedSettled = false
+        pendingImpactEvents.clear()
 
         activeTransitGate = null
         activeBorderGate = null
@@ -409,6 +423,12 @@ class GameEngine(
         powerUps.clear()
         treasureDrone.active = false
         bossDrone.active = false
+        crashState.active = false
+        crashState.elapsed = 0f
+        crashState.bounceCount = 0
+        crashState.timeScale = 1f
+        crashState.groundedSettled = false
+        pendingImpactEvents.clear()
         activeTransitGate = null
         activeBorderGate = null
         activeBorderPuzzle = null
@@ -523,9 +543,23 @@ class GameEngine(
         }
         revivesUsedThisRun++
         phase = GamePhase.PLAYING
+        crashState.active = false
+        crashState.elapsed = 0f
+        crashState.timeScale = 1f
+        crashState.groundedSettled = false
+        pendingImpactEvents.clear()
+        player.x = 0f
+        player.targetX = 0f
+        player.y = 0f
+        player.vy = 0f
+        player.isGrounded = true
+        player.slideTimer = 0f
+        player.bankAngle = 0f
+        player.pitchAngle = 0f
         player.invulnerableTimer = 2.4f
         player.shieldCount = 1
-        obstacles.removeAll { it.z < 30f }
+        speed = (BASE_SPEED + distanceMeters * 0.009f).coerceIn(BASE_SPEED, MAX_SPEED * 0.85f)
+        obstacles.removeAll { it.z < 30f || it.isPhysicsActive }
         patternCooldown = 14f
         screenFlashColor = 0xFF38BDF8.toInt()
         screenFlashAlpha = 0.35f
@@ -566,10 +600,14 @@ class GameEngine(
             GamePhase.PLAYING -> updatePlaying(dt)
             GamePhase.BORDER_PUZZLE -> updateBorderPuzzle(dt)
             GamePhase.REVIVE_OFFER -> {
-                reviveCountdown = (reviveCountdown - dt).coerceAtLeast(0f)
-                if (reviveCountdown <= 0f) declineRevive()
+                updateCrashPhysics(dt)
+                if (!crashState.active || crashState.elapsed >= 0.90f) {
+                    reviveCountdown = (reviveCountdown - dt).coerceAtLeast(0f)
+                    if (reviveCountdown <= 0f) declineRevive()
+                }
             }
-            GamePhase.PAUSED, GamePhase.GAME_OVER -> Unit
+            GamePhase.GAME_OVER -> updateCrashPhysics(dt)
+            GamePhase.PAUSED -> Unit
         }
     }
 
@@ -1377,6 +1415,13 @@ class GameEngine(
         val iter = obstacles.iterator()
         while (iter.hasNext()) {
             val obs = iter.next()
+            if (obs.isPhysicsActive) {
+                if (!updateSinglePhysicsObstacle(obs, dt, dz)) {
+                    iter.remove()
+                }
+                continue
+            }
+
             obs.z -= dz
             if ((obs.kind == ObstacleKind.MOVING_TRAM || obs.kind == ObstacleKind.WRECKING_BALL) && !obs.shattered) {
                 obs.x = obs.baseX + sin(worldTime * obs.oscSpeed + obs.oscPhase) * obs.oscAmp
@@ -1431,18 +1476,364 @@ class GameEngine(
         }
     }
 
+    private fun queueImpactEvent(
+        kind: ImpactBurstKind,
+        x: Float,
+        y: Float,
+        z: Float,
+        vx: Float,
+        vy: Float,
+        vz: Float,
+        colA: Int,
+        colB: Int
+    ) {
+        while (pendingImpactEvents.size >= 16) pendingImpactEvents.removeFirst()
+        pendingImpactEvents.addLast(PhysicsImpactEvent(kind, x, y, z, vx, vy, vz, colA, colB))
+    }
+
+    private fun obstacleMass(kind: ObstacleKind): Float = when (kind) {
+        ObstacleKind.TRAFFIC_CONES -> 0.25f
+        ObstacleKind.LOW_BARRICADE -> 0.45f
+        ObstacleKind.LASER_MINE -> 0.50f
+        ObstacleKind.RAIL_CROSSING -> 0.85f
+        ObstacleKind.OVERHEAD_SIGN -> 1.15f
+        ObstacleKind.CITY_VAN -> 1.65f
+        ObstacleKind.MOVING_TRAM -> 2.10f
+        ObstacleKind.WRECKING_BALL -> 3.60f
+        ObstacleKind.CONTAINER_STACK -> 4.20f
+        ObstacleKind.DOUBLE_DECKER_BUS -> 4.60f
+        ObstacleKind.STEAM_VENT -> 99.0f
+    }
+
+    private fun obstacleColors(obs: Obstacle): Pair<Int, Int> {
+        val pal = currentPalette
+        return when (obs.kind) {
+            ObstacleKind.TRAFFIC_CONES -> 0xFFFF6B1A.toInt() to 0xFFFFF8E8.toInt()
+            ObstacleKind.LOW_BARRICADE -> pal.barricadeYellow to pal.gantrySteel
+            ObstacleKind.OVERHEAD_SIGN -> pal.awningAccent to 0xFFFFD43B.toInt()
+            ObstacleKind.LASER_MINE -> 0xFFFF2A3C.toInt() to 0xFFFF9F1C.toInt()
+            ObstacleKind.DOUBLE_DECKER_BUS -> (if (obs.colorVariant == 0) 0xFFD62828.toInt() else pal.vehicleBodyB) to 0xFFF4F6FA.toInt()
+            ObstacleKind.WRECKING_BALL -> 0xFF242B36.toInt() to 0xFFFF9F1C.toInt()
+            ObstacleKind.STEAM_VENT -> 0xFFE0F7FF.toInt() to 0xFFFFB703.toInt()
+            ObstacleKind.CONTAINER_STACK -> {
+                val c = when (obs.colorVariant and 3) {
+                    0 -> 0xFFC83E37.toInt()
+                    1 -> 0xFF1D6F8A.toInt()
+                    2 -> 0xFFD98A2B.toInt()
+                    else -> 0xFF2B4C6F.toInt()
+                }
+                c to 0xFFFFB703.toInt()
+            }
+            ObstacleKind.RAIL_CROSSING -> 0xFFE63946.toInt() to 0xFFF8FAFC.toInt()
+            else -> (if (obs.colorVariant == 0) pal.vehicleBodyA else pal.vehicleBodyB) to 0xFFFFD43B.toInt()
+        }
+    }
+
+    private fun launchObstaclePhysics(obs: Obstacle, impactSpeed: Float, lateralOffset: Float, heavySmash: Boolean) {
+        obs.shattered = true
+        val (colA, colB) = obstacleColors(obs)
+
+        if (obs.kind == ObstacleKind.STEAM_VENT) {
+            queueImpactEvent(ImpactBurstKind.STEAM_BLAST, obs.x, 0.45f, obs.z, 0f, 8.0f, 0f, colA, colB)
+            return
+        }
+
+        val mass = obstacleMass(obs.kind)
+        val invMass = (1.0f / mass).coerceIn(0.18f, 3.6f)
+        val invRoot = sqrt(invMass)
+        val pushDir = when {
+            abs(lateralOffset) > 0.04f -> if (lateralOffset > 0f) -1f else 1f
+            else -> if (random.nextBoolean()) 1f else -1f
+        }
+
+        obs.isPhysicsActive = true
+        obs.physicsLife = 3.2f
+        obs.bounceCount = 0
+
+        if (heavySmash) {
+            // Turbo or Shield kinetic blast launches even heavy vehicles/containers tumbling off the road!
+            obs.vx = pushDir * (3.2f + abs(lateralOffset) * 4.8f) * invRoot.coerceIn(0.65f, 1.9f)
+            obs.vy = (5.0f + impactSpeed * 0.14f) * invRoot.coerceIn(0.68f, 1.85f)
+            obs.vz = (impactSpeed * 0.72f + 7.5f) * invRoot.coerceIn(0.45f, 1.55f)
+        } else {
+            // Real 3D inelastic-elastic momentum transfer: J = (1 + e) * v_rel / (1/m1 + 1/m2)
+            val j = (1.45f * impactSpeed * 0.36f) / (1.0f + invMass)
+            val deltaV = j * invMass
+            obs.vx = pushDir * (1.25f + abs(lateralOffset) * 3.8f + deltaV * 0.36f)
+            obs.vy = (2.1f + deltaV * 0.56f).coerceIn(1.3f, 9.2f)
+            obs.vz = (deltaV * 0.88f).coerceIn(1.4f, 13.5f)
+        }
+
+        val spinScale = invRoot.coerceIn(0.45f, 2.2f)
+        obs.wx = (175f + random.nextFloat() * 145f) * spinScale
+        obs.wy = pushDir * (130f + abs(lateralOffset) * 290f) * spinScale
+        obs.wz = -pushDir * (155f + random.nextFloat() * 165f) * spinScale
+
+        queueImpactEvent(
+            ImpactBurstKind.OBSTACLE_SMASH,
+            obs.x,
+            obs.py + obs.height * 0.45f,
+            obs.z,
+            obs.vx,
+            obs.vy,
+            obs.vz,
+            colA,
+            colB
+        )
+    }
+
+    private fun startCraftCrashPhysics(obs: Obstacle) {
+        val offset = player.x - obs.x
+        val deflectDir = when {
+            abs(offset) > 0.04f -> if (offset > 0f) 1f else -1f
+            else -> if (random.nextBoolean()) 1f else -1f
+        }
+        val speedNorm = (speed / BASE_SPEED).coerceIn(0.85f, 2.0f)
+
+        crashState.active = true
+        crashState.elapsed = 0f
+        crashState.x = player.x
+        crashState.y = player.y + 0.08f
+        crashState.z = PerspectiveProjector.PLAYER_Z
+        crashState.pitchDeg = player.pitchAngle * 35f
+        crashState.yawDeg = 0f
+        crashState.rollDeg = -player.bankAngle * 28f
+        crashState.bounceCount = 0
+        crashState.timeScale = 0.26f // Dramatic hit-stop slow-motion that eases back to 1.0x!
+        crashState.groundedSettled = false
+
+        when (obs.kind) {
+            ObstacleKind.STEAM_VENT -> {
+                crashState.vx = deflectDir * 1.45f
+                crashState.vy = 9.8f
+                crashState.vz = 3.2f * speedNorm
+                crashState.wx = -520f
+                crashState.wy = deflectDir * 360f
+                crashState.wz = -deflectDir * 440f
+            }
+            ObstacleKind.LASER_MINE -> {
+                crashState.vx = deflectDir * 2.85f
+                crashState.vy = 8.4f
+                crashState.vz = -1.6f
+                crashState.wx = 480f
+                crashState.wy = deflectDir * 420f
+                crashState.wz = -deflectDir * 510f
+            }
+            ObstacleKind.WRECKING_BALL -> {
+                crashState.vx = deflectDir * 5.2f
+                crashState.vy = 5.4f
+                crashState.vz = 1.8f
+                crashState.wx = -240f
+                crashState.wy = deflectDir * 460f
+                crashState.wz = -deflectDir * 640f
+            }
+            ObstacleKind.LOW_BARRICADE, ObstacleKind.TRAFFIC_CONES -> {
+                crashState.vx = deflectDir * (1.85f + abs(offset) * 2.4f)
+                crashState.vy = 6.2f
+                crashState.vz = 6.2f * speedNorm
+                crashState.wx = -510f
+                crashState.wy = deflectDir * 260f
+                crashState.wz = -deflectDir * 340f
+            }
+            ObstacleKind.OVERHEAD_SIGN, ObstacleKind.RAIL_CROSSING -> {
+                crashState.vx = deflectDir * 2.1f
+                crashState.vy = 4.6f
+                crashState.vz = 2.4f * speedNorm
+                crashState.wx = 440f
+                crashState.wy = deflectDir * 310f
+                crashState.wz = -deflectDir * 290f
+            }
+            ObstacleKind.DOUBLE_DECKER_BUS, ObstacleKind.CONTAINER_STACK -> {
+                crashState.vx = deflectDir * (3.1f + abs(offset) * 2.6f)
+                crashState.vy = 5.9f
+                crashState.vz = -2.1f
+                crashState.wx = 390f
+                crashState.wy = deflectDir * 380f
+                crashState.wz = -deflectDir * 460f
+            }
+            else -> {
+                crashState.vx = deflectDir * (2.6f + abs(offset) * 3.2f)
+                crashState.vy = 6.6f
+                crashState.vz = 3.6f * speedNorm
+                crashState.wx = -390f
+                crashState.wy = deflectDir * 340f
+                crashState.wz = -deflectDir * 430f
+            }
+        }
+
+        val craft = profile.selectedCraft
+        queueImpactEvent(
+            ImpactBurstKind.CRAFT_CRASH,
+            crashState.x,
+            crashState.y + 0.24f,
+            crashState.z,
+            crashState.vx,
+            crashState.vy,
+            crashState.vz,
+            craft.hullColor,
+            craft.wingColor
+        )
+        launchObstaclePhysics(obs, speed, offset, heavySmash = false)
+    }
+
+    private fun updateSinglePhysicsObstacle(obs: Obstacle, dt: Float, roadDz: Float): Boolean {
+        obs.physicsLife -= dt
+        obs.vy -= 19.2f * dt
+        val airDrag = 1f - min(1f, dt * 0.45f)
+        obs.vx *= airDrag
+        obs.vz *= 1f - min(1f, dt * 0.55f)
+
+        obs.x += obs.vx * dt
+        obs.py += obs.vy * dt
+        obs.z += (obs.vz * dt) - roadDz
+
+        obs.rotX += obs.wx * dt
+        obs.rotY += obs.wy * dt
+        obs.rotZ += obs.wz * dt
+
+        if (obs.py <= 0f) {
+            obs.py = 0f
+            if (abs(obs.vy) > 1.3f) {
+                obs.vy = -obs.vy * 0.44f
+                obs.vx *= 0.76f
+                obs.vz *= 0.78f
+                obs.wx *= 0.72f
+                obs.wy *= 0.75f
+                obs.wz *= 0.72f
+                obs.bounceCount++
+                if (obs.bounceCount <= 3) {
+                    queueImpactEvent(
+                        ImpactBurstKind.GROUND_BOUNCE,
+                        obs.x, 0.08f, obs.z,
+                        obs.vx, 2.0f, obs.vz,
+                        0xFFFFB703.toInt(), 0xFFFFF5CC.toInt()
+                    )
+                }
+            } else {
+                obs.vy = 0f
+                val fric = exp(-dt * 4.5f)
+                obs.vx *= fric
+                obs.vz *= fric
+                obs.wx *= fric
+                obs.wy *= fric
+                obs.wz *= fric
+            }
+        }
+
+        if (abs(obs.x) > 1.38f) {
+            val s = if (obs.x > 0f) 1f else -1f
+            obs.x = s * 1.38f
+            obs.vx = -obs.vx * 0.55f
+            obs.wy += s * 120f
+        }
+
+        return obs.physicsLife > 0f && obs.z > -6.0f && obs.z < 98.0f
+    }
+
+    private fun updateCrashPhysics(rawDt: Float) {
+        if (!crashState.active) return
+        crashState.elapsed += rawDt
+        crashState.timeScale = (0.26f + (crashState.elapsed / 0.88f) * 0.74f).coerceIn(0.26f, 1.0f)
+        val pdt = rawDt * crashState.timeScale
+
+        // Smoothly decelerate world momentum instead of freezing on crash
+        speed *= exp(-pdt * 2.4f)
+        val dz = speed * pdt
+        roadScroll += dz
+        updateCityScenery(pdt, speed)
+
+        // Rigid-body integration for tumbling hover-craft
+        crashState.vy -= 19.6f * pdt
+        val airDrag = 1f - min(1f, pdt * 0.42f)
+        crashState.vx *= airDrag
+        crashState.vz *= airDrag
+
+        crashState.x += crashState.vx * pdt
+        crashState.y += crashState.vy * pdt
+        crashState.z = (crashState.z + crashState.vz * pdt).coerceIn(1.2f, 11.5f)
+
+        crashState.pitchDeg += crashState.wx * pdt
+        crashState.yawDeg += crashState.wy * pdt
+        crashState.rollDeg += crashState.wz * pdt
+
+        // Asphalt floor collision with restitution, scrape torque & bounce sparks
+        if (crashState.y <= 0.04f) {
+            crashState.y = 0.04f
+            if (abs(crashState.vy) > 1.15f) {
+                crashState.vy = -crashState.vy * 0.46f
+                crashState.vx *= 0.74f
+                crashState.vz *= 0.76f
+                crashState.wx = crashState.wx * 0.68f - crashState.vz * 18f
+                crashState.wz = crashState.wz * 0.68f - crashState.vx * 22f
+                crashState.wy *= 0.76f
+                crashState.bounceCount++
+                shakeIntensity = maxOf(shakeIntensity, (0.46f / crashState.bounceCount).coerceAtLeast(0.14f))
+                queueImpactEvent(
+                    ImpactBurstKind.GROUND_BOUNCE,
+                    crashState.x, 0.08f, crashState.z,
+                    crashState.vx, 2.4f, crashState.vz,
+                    0xFFFFB703.toInt(), 0xFFFF595E.toInt()
+                )
+                onEvent?.invoke(GameEvent.CRASH_BOUNCE)
+            } else {
+                crashState.vy = 0f
+                crashState.groundedSettled = true
+                val fric = exp(-pdt * 4.4f)
+                crashState.vx *= fric
+                crashState.vz *= fric
+                crashState.wx *= fric
+                crashState.wy *= fric
+                crashState.wz *= fric
+                // Settle onto nearest flat or inverted rest orientation
+                val restPitch = (crashState.pitchDeg / 180f).roundToInt() * 180f
+                val restRoll = (crashState.rollDeg / 180f).roundToInt() * 180f
+                crashState.pitchDeg += (restPitch - crashState.pitchDeg) * min(1f, pdt * 6.5f)
+                crashState.rollDeg += (restRoll - crashState.rollDeg) * min(1f, pdt * 6.5f)
+            }
+        }
+
+        // Side curb / building corridor rebound so craft never clips into facades
+        if (abs(crashState.x) > 1.16f) {
+            val wallSign = if (crashState.x > 0f) 1f else -1f
+            crashState.x = wallSign * 1.16f
+            crashState.vx = -crashState.vx * 0.56f
+            crashState.wy += wallSign * 140f
+            crashState.wz -= wallSign * 120f
+            queueImpactEvent(
+                ImpactBurstKind.GROUND_BOUNCE,
+                crashState.x, crashState.y + 0.15f, crashState.z,
+                crashState.vx, 1.8f, crashState.vz,
+                0xFFFFD43B.toInt(), 0xFFFF6B35.toInt()
+            )
+            onEvent?.invoke(GameEvent.CRASH_BOUNCE)
+        }
+
+        // Continue simulating all physics-active obstacles alongside the tumbling craft!
+        val iter = obstacles.iterator()
+        while (iter.hasNext()) {
+            val obs = iter.next()
+            if (obs.isPhysicsActive) {
+                if (!updateSinglePhysicsObstacle(obs, pdt, dz)) iter.remove()
+            } else {
+                obs.z -= dz
+                if (obs.z < -4.0f) iter.remove()
+            }
+        }
+    }
+
     private fun handleObstacleHit(obs: Obstacle) {
         if (player.hasTurbo || player.invulnerableTimer > 0f) {
-            obs.shattered = true
+            launchObstaclePhysics(obs, speed, player.x - obs.x, heavySmash = true)
             score += 40 * effectiveMultiplier()
-            shakeIntensity = 0.30f
+            shakeIntensity = 0.34f
+            onEvent?.invoke(GameEvent.OBSTACLE_SMASH)
             return
         }
         if (player.shieldCount > 0) {
             player.shieldCount--
             player.invulnerableTimer = 1.7f
-            obs.shattered = true
-            shakeIntensity = 0.70f
+            launchObstaclePhysics(obs, speed, player.x - obs.x, heavySmash = true)
+            shakeIntensity = 0.72f
             screenFlashColor = 0xFF38BDF8.toInt()
             screenFlashAlpha = 0.36f
             showCallout(CalloutKind.SHIELD_SAVED, "")
@@ -1450,9 +1841,10 @@ class GameEngine(
             return
         }
 
-        shakeIntensity = 0.92f
+        shakeIntensity = 0.94f
         screenFlashColor = 0xFFE63946.toInt()
-        screenFlashAlpha = 0.5f
+        screenFlashAlpha = 0.50f
+        startCraftCrashPhysics(obs)
 
         if (revivesUsedThisRun < 2) {
             phase = GamePhase.REVIVE_OFFER
@@ -1857,6 +2249,7 @@ class GameEngine(
             calloutKind = activeCallout?.kind,
             calloutValue = activeCallout?.valueText.orEmpty(),
             isNewRecord = isNewRecord,
+            crashUiReady = !crashState.active || crashState.elapsed >= 0.90f,
             speedKmh = (speed * 3.1f).toInt(),
             fps = liveFps
         )

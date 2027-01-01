@@ -121,7 +121,64 @@ data class Obstacle(
     var grazed: Boolean = false,
     var slidUnderCounted: Boolean = false,
     var shattered: Boolean = false,
-    var activeState: Float = 0f
+    var activeState: Float = 0f,
+    // Real-time 3D rigid-body physics state after impact/smash
+    var isPhysicsActive: Boolean = false,
+    var py: Float = 0f,
+    var vx: Float = 0f,
+    var vy: Float = 0f,
+    var vz: Float = 0f,
+    var rotX: Float = 0f,
+    var rotY: Float = 0f,
+    var rotZ: Float = 0f,
+    var wx: Float = 0f,
+    var wy: Float = 0f,
+    var wz: Float = 0f,
+    var physicsLife: Float = 0f,
+    var bounceCount: Int = 0
+)
+
+enum class ImpactBurstKind {
+    CRAFT_CRASH,
+    OBSTACLE_SMASH,
+    GROUND_BOUNCE,
+    STEAM_BLAST
+}
+
+data class PhysicsImpactEvent(
+    val kind: ImpactBurstKind,
+    val x: Float,
+    val y: Float,
+    val z: Float,
+    val vx: Float,
+    val vy: Float,
+    val vz: Float,
+    val colA: Int,
+    val colB: Int
+)
+
+/**
+ * Full 3D rigid-body tumble, bounce, friction & slow-motion state for the player's
+ * Hover-Craft upon fatal obstacle collision.
+ */
+data class CrashPhysicsState(
+    var active: Boolean = false,
+    var elapsed: Float = 0f,
+    var x: Float = 0f,
+    var y: Float = 0f,
+    var z: Float = 0f,
+    var vx: Float = 0f,
+    var vy: Float = 0f,
+    var vz: Float = 0f,
+    var pitchDeg: Float = 0f,
+    var yawDeg: Float = 0f,
+    var rollDeg: Float = 0f,
+    var wx: Float = 0f,
+    var wy: Float = 0f,
+    var wz: Float = 0f,
+    var bounceCount: Int = 0,
+    var timeScale: Float = 1f,
+    var groundedSettled: Boolean = false
 )
 
 data class Coin(
@@ -304,6 +361,7 @@ data class HudSnapshot(
     val calloutKind: CalloutKind? = null,
     val calloutValue: String = "",
     val isNewRecord: Boolean = false,
+    val crashUiReady: Boolean = true,
     val speedKmh: Int = 58,
     val fps: Int = 60
 )
@@ -331,6 +389,8 @@ enum class GameEvent {
     BOSS_ESCAPED,
     ACHIEVEMENT_CLAIMED,
     REVIVE_USED,
+    OBSTACLE_SMASH,
+    CRASH_BOUNCE,
     CRASH_OFFER_REVIVE,
     GAME_OVER
 }

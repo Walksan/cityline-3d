@@ -54,6 +54,17 @@ Java_com_cityline_game_gl_NativeEngineBridge_nativeEmitBurst(
     if (renderer) renderer->emitEventBurst(kind, x, y, z, colA, colB);
 }
 
+JNIEXPORT void JNICALL
+Java_com_cityline_game_gl_NativeEngineBridge_nativeEmitPhysicsImpact(
+    JNIEnv*, jclass, jlong handle, jint kind,
+    jfloat x, jfloat y, jfloat z,
+    jfloat vx, jfloat vy, jfloat vz,
+    jint colA, jint colB
+) {
+    auto* renderer = reinterpret_cast<NativeCityRenderer*>(handle);
+    if (renderer) renderer->emitPhysicsImpact(kind, x, y, z, vx, vy, vz, colA, colB);
+}
+
 JNIEXPORT jint JNICALL
 Java_com_cityline_game_gl_NativeEngineBridge_nativeRenderFrame(
     JNIEnv* env, jclass, jlong handle,

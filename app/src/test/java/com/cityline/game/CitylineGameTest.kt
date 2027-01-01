@@ -288,6 +288,86 @@ class CitylineGameTest {
     }
 
     @Test
+    fun rigidBodyCrashAndObstaclePhysicsWork() {
+        val pz = PerspectiveProjector.PLAYER_Z
+
+        // 1. Fatal collision activates 3D rigid-body craft crash, slow-mo, bounces, and launches hit obstacle
+        val engine = GameEngine(Random(51))
+        engine.startNewRun(CityId.LONDON)
+        val bus = Obstacle(
+            id = 9101L,
+            kind = ObstacleKind.DOUBLE_DECKER_BUS,
+            x = 0.08f,
+            z = pz + 0.1f,
+            halfWidth = 0.28f,
+            height = 1.85f,
+            depth = 2.65f
+        )
+        engine.obstacles.add(bus)
+        engine.update(0.016f)
+
+        assertEquals(GamePhase.REVIVE_OFFER, engine.phase)
+        assertTrue("Expected 3D crash physics to activate", engine.crashState.active)
+        assertTrue("Expected slow-mo hit-stop on impact", engine.crashState.timeScale < 0.5f)
+        assertTrue("Expected upward crash impulse", engine.crashState.vy > 3.0f)
+        assertTrue("Expected 3D angular tumble velocity", kotlin.math.abs(engine.crashState.wx) + kotlin.math.abs(engine.crashState.wz) > 100f)
+        assertTrue("Expected collided obstacle to enter rigid-body physics", bus.isPhysicsActive)
+        assertFalse("Crash modal should wait briefly for slow-mo physics cam", engine.buildHudSnapshot().crashUiReady)
+        assertTrue("Expected physics impact events queued for C++ debris engine", engine.pendingImpactEvents.isNotEmpty())
+
+        // Advance simulation: craft must tumble, bounce off asphalt, and eventually reveal UI
+        repeat(120) { engine.update(0.02f) }
+        assertTrue("Expected at least one asphalt bounce during tumble", engine.crashState.bounceCount >= 1)
+        assertTrue("Expected crashUiReady after slow-mo crash cam", engine.buildHudSnapshot().crashUiReady)
+
+        // Revive cleanly resets crash physics state
+        engine.loadProfile(PlayerProfile(walletCoins = 200))
+        assertTrue(engine.acceptRevive())
+        assertEquals(GamePhase.PLAYING, engine.phase)
+        assertFalse(engine.crashState.active)
+
+        // 2. Shield / Turbo smash launches obstacle flying with 3D rigid-body physics instead of vanishing
+        val smashEngine = GameEngine(Random(53))
+        smashEngine.startNewRun(CityId.DUBAI)
+        smashEngine.player.shieldCount = 1
+        val van = Obstacle(
+            id = 9102L,
+            kind = ObstacleKind.CITY_VAN,
+            x = 0.05f,
+            z = pz + 0.1f,
+            halfWidth = 0.25f,
+            height = 1.08f,
+            depth = 1.45f
+        )
+        smashEngine.obstacles.add(van)
+        smashEngine.update(0.016f)
+        assertEquals(GamePhase.PLAYING, smashEngine.phase)
+        assertTrue("Expected shield smash to launch van with 3D physics", van.isPhysicsActive)
+        assertTrue("Expected upward launch velocity on smashed van", van.vy > 2.5f)
+        repeat(15) { smashEngine.update(0.02f) }
+        assertTrue("Expected smashed van to rotate in 3D", kotlin.math.abs(van.rotX) + kotlin.math.abs(van.rotZ) > 10f)
+
+        // 3. STEAM_VENT blasts craft strongly upward while vent stays bolted in asphalt
+        val steamEngine = GameEngine(Random(59))
+        steamEngine.startNewRun(CityId.TOKYO)
+        val vent = Obstacle(
+            id = 9103L,
+            kind = ObstacleKind.STEAM_VENT,
+            x = 0f,
+            z = pz + 0.1f,
+            halfWidth = 0.27f,
+            height = 1.65f,
+            depth = 0.62f,
+            oscSpeed = 0f,
+            oscPhase = 0.8f
+        )
+        steamEngine.obstacles.add(vent)
+        steamEngine.update(0.016f)
+        assertTrue("Expected steam vent to launch craft strongly skyward", steamEngine.crashState.vy > 7.0f)
+        assertFalse("Steam vent manhole should remain anchored in asphalt", vent.isPhysicsActive)
+    }
+
+    @Test
     fun allFourLanguagesCoverAllCitiesCraftsEventsAchievementsAndSettings() {
         assertEquals(7, CityId.entries.size)
         assertEquals(6, DistrictZone.entries.size)

@@ -174,9 +174,9 @@ fun CitylineUiLayer(
             }
         }
 
-        // Revive Offer
+        // Revive Offer (fades in smoothly after the 0.9s slow-motion 3D physics crash cam!)
         AnimatedVisibility(
-            visible = hud.phase == GamePhase.REVIVE_OFFER,
+            visible = hud.phase == GamePhase.REVIVE_OFFER && hud.crashUiReady,
             enter = fadeIn(),
             exit = fadeOut()
         ) {
@@ -201,9 +201,9 @@ fun CitylineUiLayer(
             )
         }
 
-        // Game Over Boarding-Pass Debrief
+        // Game Over Boarding-Pass Debrief (fades in after 3D physics crash cam)
         AnimatedVisibility(
-            visible = hud.phase == GamePhase.GAME_OVER,
+            visible = hud.phase == GamePhase.GAME_OVER && hud.crashUiReady,
             enter = fadeIn(),
             exit = fadeOut()
         ) {
