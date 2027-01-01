@@ -177,6 +177,9 @@ data class RunRecord(
 )
 
 data class PlayerProfile(
+    val playerName: String = "",
+    val playerAge: Int = 0,
+    val onboardingCompleted: Boolean = false,
     val highScore: Int = 0,
     val bestDistanceMeters: Int = 0,
     val walletCoins: Int = 0,

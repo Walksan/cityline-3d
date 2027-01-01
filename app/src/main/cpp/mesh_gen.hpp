@@ -281,8 +281,8 @@ private:
 
     GlMesh buildFloodSurface() {
         MeshBuilder mb;
-        constexpr int cols = 48;
-        constexpr int rows = 64;
+        constexpr int cols = 32;
+        constexpr int rows = 44;
         auto sampleX = [](int i) -> float {
             float u = (static_cast<float>(i) / static_cast<float>(cols)) * 2.0f - 1.0f;
             return 1.45f * u + 5.05f * u * u * u; // [-6.5, +6.5], dense across road lanes!

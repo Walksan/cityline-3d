@@ -79,7 +79,7 @@ void main() {
         vec2 d = vUv - uSunPos;
         d.x *= uAspect;
         float sDist = max(abs(d.x), abs(d.y));
-        float sqHalo = smoothstep(0.145, 0.088, sDist) * (0.48 - uRain * 0.34);
+        float sqHalo = (1.0 - smoothstep(0.088, 0.145, sDist)) * (0.48 - uRain * 0.34);
         float sqCore = step(sDist, 0.072) * (1.0 - uRain * 0.70);
         vec3 sunCol = mix(vec3(1.0, 0.96, 0.74), vec3(0.88, 0.94, 1.0), uBlackout);
         sky += sunCol * sqHalo * 0.55;
@@ -119,7 +119,7 @@ void main() {
     if (vUv.y > 0.38) {
         vec2 cUv = vec2(vUv.x * 3.4 + uTime * 0.018, vUv.y * 5.2);
         float n = valueNoise(cUv) * 0.65 + valueNoise(cUv * 2.1 + 4.3) * 0.35;
-        float cloudMask = smoothstep(0.56, 0.80, n) * smoothstep(0.38, 0.56, vUv.y) * smoothstep(0.98, 0.72, vUv.y);
+        float cloudMask = smoothstep(0.56, 0.80, n) * smoothstep(0.38, 0.56, vUv.y) * (1.0 - smoothstep(0.72, 0.98, vUv.y));
         vec3 cloudCol = mix(vec3(1.0, 0.97, 0.92), vec3(0.36, 0.42, 0.52), max(uRain, uBlackout));
         sky = mix(sky, cloudCol, cloudMask * (0.30 + uRain * 0.24));
     }
@@ -133,7 +133,7 @@ void main() {
     d.x *= uAspect;
     float dist = length(d);
     float halo = exp(-dist * 4.8) * (0.62 - uRain * 0.38);
-    float disk = smoothstep(0.092, 0.072, dist) * (1.0 - uRain * 0.68);
+    float disk = (1.0 - smoothstep(0.072, 0.092, dist)) * (1.0 - uRain * 0.68);
     vec3 sunTint = mix(uSunColor, vec3(0.86, 0.93, 1.0), uBlackout);
     sky += sunTint * halo * 0.72;
     sky = mix(sky, sunTint * 1.15, disk);
@@ -275,7 +275,7 @@ void shadeRealisticWater(
     // Beer-Lambert shallow-to-deep marine color absorption
     vec3 deepWater = mix(alb1, alb2, 0.48) * mix(vec3(0.95, 1.12, 1.18), vec3(0.82, 0.96, 1.02), isFlood);
     vec3 shallowCol = mix(vec3(0.14, 0.56, 0.62), vec3(0.24, 0.48, 0.54), isFlood);
-    float shallowFactor = smoothstep(1.35, 0.0, edgeDist);
+    float shallowFactor = 1.0 - smoothstep(0.0, 1.35, edgeDist);
     vec3 waterBody = mix(deepWater, shallowCol, shallowFactor * 0.46);
     waterBody = mix(waterBody, waterBody * 0.30, uBlackout);
 
@@ -289,7 +289,7 @@ void shadeRealisticWater(
     // Animated organic shoreline foam & rushing flood white-caps
     float crestFoam = clamp((pbr1.g + pbr2.g) * 0.85 + max(0.0, (n1.x + n2.y) * 0.55), 0.0, 1.0);
     float waveWash = 0.55 + 0.45 * sin(uTime * 3.1 + wz * 0.85 - edgeDist * 4.5);
-    float shoreFoam = smoothstep(0.68, 0.0, edgeDist) * (0.42 + 0.58 * crestFoam) * waveWash;
+    float shoreFoam = (1.0 - smoothstep(0.0, 0.68, edgeDist)) * (0.42 + 0.58 * crestFoam) * waveWash;
     float whiteCap = smoothstep(0.54, 0.88, crestFoam) * mix(0.32, 0.70, max(uRain, isFlood));
     float totalFoam = clamp(shoreFoam * 0.88 + whiteCap, 0.0, 0.92);
     vec3 foamCol = mix(vec3(0.86, 0.93, 0.97), vec3(0.34, 0.42, 0.52), uBlackout);
@@ -328,7 +328,7 @@ void main() {
         float swirl = sin(r * 13.0 - uTime * 7.5 + ang * 3.0) * 0.5 + 0.5;
         float ring = sin(r * 22.0 - uTime * 11.0) * 0.5 + 0.5;
         vec3 coreCol = mix(uTintColor.rgb * 0.65, vec3(0.95, 0.84, 1.0), swirl * 0.72 + ring * 0.28);
-        float edgeGlow = smoothstep(1.05, 0.55, max(abs(p.x), abs(p.y)));
+        float edgeGlow = 1.0 - smoothstep(0.55, 1.05, max(abs(p.x), abs(p.y)));
         fragColor = vec4(coreCol * (1.35 + swirl * 0.65), clamp(0.84 * edgeGlow + 0.14, 0.0, 0.96));
         return;
     }
@@ -397,7 +397,7 @@ void main() {
         }
 
         if (!isOpenWater && uFloodLevel > 0.01 && localZone != 2) {
-            float farBlend = clamp(max(smoothstep(4.2, 6.2, ax), smoothstep(-38.0, -52.0, vWorldPos.z)), 0.0, 1.0);
+            float farBlend = clamp(max(smoothstep(4.2, 6.2, ax), 1.0 - smoothstep(-52.0, -38.0, vWorldPos.z)), 0.0, 1.0);
             float soak = uFloodLevel * (1.0 - farBlend);
             baseColor = mix(baseColor, baseColor * vec3(0.46, 0.62, 0.74), soak * 0.80);
             if (farBlend > 0.01) {
@@ -409,12 +409,12 @@ void main() {
 
         // Hover-Craft repulsor glow & twin headlights on cobblestone!
         float dCraft = length(vec2(vWorldPos.x - uPlayerPos.x, vWorldPos.z - uPlayerPos.z));
-        float repulsor = smoothstep(0.80, 0.0, dCraft) * smoothstep(1.6, 0.0, uPlayerPos.y);
+        float repulsor = (1.0 - smoothstep(0.0, 0.80, dCraft)) * (1.0 - smoothstep(0.0, 1.6, uPlayerPos.y));
         emissive += uThrusterColor * repulsor * 0.62;
         float ahead = -(vWorldPos.z - uPlayerPos.z);
         if (ahead > 0.1 && ahead < 16.0) {
             float spread = 0.24 + ahead * 0.105;
-            float cone = smoothstep(spread, 0.0, abs(vWorldPos.x - uPlayerPos.x)) * smoothstep(16.0, 0.5, ahead);
+            float cone = (1.0 - smoothstep(0.0, spread, abs(vWorldPos.x - uPlayerPos.x))) * (1.0 - smoothstep(0.5, 16.0, ahead));
             float beamBoost = mix(0.18, 1.08, max(uBlackout, max(uRain * 0.5, localZone == 2 ? 0.85 : 0.0)));
             emissive += vec3(0.95, 0.98, 1.0) * cone * beamBoost;
         }
@@ -544,12 +544,12 @@ void main() {
                 // TUNNEL: Darker concrete-asphalt with subtle overhead LED reflection strips
                 baseColor = alb * vec3(0.68, 0.74, 0.82);
                 N = perturbNormal(N, vWorldPos, rUv, nrm, 0.62);
-                float ledBand = smoothstep(0.14, 0.0, abs(fract(wz * 0.18) - 0.5)) * smoothstep(0.55, 0.0, ax);
+                float ledBand = (1.0 - smoothstep(0.0, 0.14, abs(fract(wz * 0.18) - 0.5))) * (1.0 - smoothstep(0.0, 0.55, ax));
                 emissive += vec3(0.42, 0.78, 0.96) * ledBand * 0.24;
                 roughness = mix(pbr.r * 0.82, 0.10, uRain * 0.65);
             } else {
                 baseColor = alb * mix(vec3(0.92), uAsphaltColor * 2.1, 0.18);
-                float puddle = smoothstep(0.62, 0.36, pbr.r) * uRain;
+                float puddle = (1.0 - smoothstep(0.36, 0.62, pbr.r)) * uRain;
                 // Raised asphalt pebbles keep normal relief; smooth wet puddles flatten into mirrors!
                 N = perturbNormal(N, vWorldPos, rUv, nrm, mix(0.75, 0.12, puddle));
                 roughness = mix(pbr.r, 0.08, puddle);
@@ -561,7 +561,7 @@ void main() {
             ao = pbr.b;
 
             // Painted dashed lane dividers (let slight asphalt texture bleed through!)
-            float onDivider = smoothstep(0.032, 0.015, abs(ax - 0.34));
+            float onDivider = 1.0 - smoothstep(0.015, 0.032, abs(ax - 0.34));
             float dash = step(0.42, fract(wz * 0.22));
             float paintMask = onDivider * dash * (localZone == 5 ? 0.45 : 0.88);
             baseColor = mix(baseColor, uLaneColor * (0.78 + 0.35 * alb.r), paintMask);
@@ -578,7 +578,7 @@ void main() {
 
         // FLASH FLOOD DISASTER: Deeply soaked asphalt beneath the 3D displaced floodSurface + far horizon water blend!
         if (!isOpenWater && uFloodLevel > 0.01 && localZone != 2) {
-            float farBlend = clamp(max(smoothstep(4.2, 6.2, ax), smoothstep(-38.0, -52.0, vWorldPos.z)), 0.0, 1.0);
+            float farBlend = clamp(max(smoothstep(4.2, 6.2, ax), 1.0 - smoothstep(-52.0, -38.0, vWorldPos.z)), 0.0, 1.0);
             // Under the 3D floodSurface, soak & darken the roadbed for authentic submerged depth refraction
             float soak = uFloodLevel * (1.0 - farBlend);
             baseColor = mix(baseColor, baseColor * vec3(0.42, 0.56, 0.64), soak * 0.85);
@@ -612,14 +612,14 @@ void main() {
         // Warm streetlight pools along left & right curbs (except open water)
         if ((localZone != 1 || ax < 1.35) && (localZone != 3 || ax < 3.90)) {
             float lampCycle = abs(fract(wz * 0.092) - 0.5) * 2.0;
-            float lampPool = smoothstep(0.55, 0.0, lampCycle) * smoothstep(0.55, 1.18, ax) * smoothstep(1.85, 1.18, ax);
+            float lampPool = (1.0 - smoothstep(0.0, 0.55, lampCycle)) * smoothstep(0.55, 1.18, ax) * (1.0 - smoothstep(1.18, 1.85, ax));
             vec3 poolCol = (localZone == 5) ? vec3(1.0, 0.76, 0.36) : uWindowLitColor;
             emissive += poolCol * lampPool * mix(0.16, 0.58, max(uBlackout, uRain * 0.6));
         }
 
         // Glowing Hover-Craft under-chassis repulsor light directly beneath the craft
         float dCraft = length(vec2(vWorldPos.x - uPlayerPos.x, vWorldPos.z - uPlayerPos.z));
-        float repulsor = smoothstep(0.80, 0.0, dCraft) * smoothstep(1.6, 0.0, uPlayerPos.y);
+        float repulsor = (1.0 - smoothstep(0.0, 0.80, dCraft)) * (1.0 - smoothstep(0.0, 1.6, uPlayerPos.y));
         emissive += uThrusterColor * repulsor * 0.68;
 
         // Dynamic Twin Headlight Cones illuminating real normal-mapped asphalt ahead!
@@ -627,7 +627,7 @@ void main() {
         if (ahead > 0.1 && ahead < 16.5) {
             float spread = 0.24 + ahead * 0.105;
             float lateral = abs(vWorldPos.x - uPlayerPos.x);
-            float cone = smoothstep(spread, 0.0, lateral) * smoothstep(16.5, 0.5, ahead);
+            float cone = (1.0 - smoothstep(0.0, spread, lateral)) * (1.0 - smoothstep(0.5, 16.5, ahead));
             float beamBoost = mix(0.24, 1.18, max(uBlackout, max(uRain * 0.55, localZone == 2 ? 0.85 : 0.0)));
             emissive += vec3(0.95, 0.98, 1.0) * cone * beamBoost * (0.65 + 0.35 * max(dot(N, vec3(0.0, 0.5, 0.86)), 0.0));
         }
@@ -839,14 +839,14 @@ float evalFloodHeight(vec2 xz, out float outFoam, out float outWake) {
 
     // Slight step-down near curbs with turbulent churning foam band
     float curbDist = abs(ax - 1.08);
-    float curbFoam = smoothstep(0.26, 0.0, curbDist) * (0.55 + 0.45 * abs(sin(wz * 1.6 - uTime * 4.8)));
-    h += smoothstep(0.28, 0.0, curbDist) * 0.022 * uFloodLevel;
+    float curbFoam = (1.0 - smoothstep(0.0, 0.26, curbDist)) * (0.55 + 0.45 * abs(sin(wz * 1.6 - uTime * 4.8)));
+    h += (1.0 - smoothstep(0.0, 0.28, curbDist)) * 0.022 * uFloodLevel;
 
     float foam = curbFoam * 0.72;
     float wake = 0.0;
 
     // Live Hover-Craft Repulsor Pressure Crater + Raised Bow Wave + Concentric Ripples
-    float altFade = smoothstep(1.15, 0.05, uPlayerPos.y);
+    float altFade = 1.0 - smoothstep(0.05, 1.15, uPlayerPos.y);
     if (altFade > 0.01) {
         vec2 dp = xz - uPlayerPos.xz;
         float rSq = dot(dp, dp);
@@ -857,7 +857,7 @@ float evalFloodHeight(vec2 xz, out float outFoam, out float outWake) {
         float crater = exp(-rSq * 4.8) * (-0.115) * skimMul * altFade;
         // Raised horseshoe bow wave pushed ahead of the nose
         float bowZ = dp.y + 0.42;
-        float bowRing = exp(-(rP - 0.56) * (rP - 0.56) * 14.0) * smoothstep(0.35, -0.35, dp.y);
+        float bowRing = exp(-(rP - 0.56) * (rP - 0.56) * 14.0) * (1.0 - smoothstep(-0.35, 0.35, dp.y));
         float bow = bowRing * 0.088 * skimMul * altFade;
         // High-frequency live concentric repulsor pressure ripples
         float repRip = sin(rP * 19.0 - uTime * 18.0) * exp(-rP * 1.65) * 0.022 * skimMul * altFade;
@@ -903,8 +903,8 @@ float evalFloodHeight(vec2 xz, out float outFoam, out float outWake) {
         foam += ringEnv * 1.15;
     }
 
-    // Slight dampening near grid outer edges to stay flush with far plane water
-    float edgeDistX = smoothstep(6.5, 4.4, ax);
+    // Slight dampening near grid outer edges to stay flush with far plane water (strictly ascending smoothstep!)
+    float edgeDistX = 1.0 - smoothstep(4.4, 6.5, ax);
     float edgeDistZ = smoothstep(-54.0, -38.0, xz.y);
     h = max(h * edgeDistX * edgeDistZ, 0.015 * uFloodLevel);
     if (uVoxelMode > 0.5) {
@@ -935,7 +935,7 @@ void main() {
     vWorldPos = displaced;
     vFoam = fC;
     vWake = wC;
-    vEdgeFade = smoothstep(6.5, 4.6, abs(xz.x)) * smoothstep(-54.0, -40.0, xz.y);
+    vEdgeFade = (1.0 - smoothstep(4.6, 6.5, abs(xz.x))) * smoothstep(-54.0, -40.0, xz.y);
     gl_Position = uVp * vec4(displaced, 1.0);
 }
 )";
@@ -992,7 +992,7 @@ void main() {
         vec3 col = mix(pixCol, foamCol, pxFoam * 0.88);
         vec2 dp = vWorldPos.xz - uPlayerPos.xz;
         float rSq = dot(dp, dp);
-        float repGlow = exp(-rSq * 1.45) * smoothstep(1.3, 0.0, uPlayerPos.y);
+        float repGlow = exp(-rSq * 1.45) * (1.0 - smoothstep(0.0, 1.3, uPlayerPos.y));
         float NdotL = max(dot(normalize(vWaterNormal), L), 0.0);
         vec3 lit = col * (0.62 + 0.45 * NdotL) + uThrusterColor * repGlow * 0.95;
         float camDist = length(uCamPos - vWorldPos);
@@ -1021,7 +1021,7 @@ void main() {
 
     vec2 dp = vWorldPos.xz - uPlayerPos.xz;
     float rP = sqrt(dot(dp, dp) + 0.0001);
-    float repPulse = cos(rP * 24.0 - uTime * 20.0) * exp(-rP * 1.9) * smoothstep(1.1, 0.05, uPlayerPos.y) * 0.22;
+    float repPulse = cos(rP * 24.0 - uTime * 20.0) * exp(-rP * 1.9) * (1.0 - smoothstep(0.05, 1.1, uPlayerPos.y)) * 0.22;
     vec2 repNormal = (dp / rP) * repPulse;
 
     // Fuse 3D displaced geometric wave normal with fine PBR texture normals!
@@ -1051,14 +1051,14 @@ void main() {
     float sunGlint = pow(max(dot(N, H), 0.0001), 150.0) * (1.0 - totalFoam * 0.75) * mix(1.35, 0.34, max(uRain * 0.55, uBlackout));
     vec3 emissive = mix(vec3(1.0, 0.95, 0.82), vec3(0.70, 0.84, 1.0), uBlackout) * sunGlint * 0.95;
 
-    float repGlow = exp(-rP * rP * 1.4) * smoothstep(1.3, 0.0, uPlayerPos.y);
+    float repGlow = exp(-rP * rP * 1.4) * (1.0 - smoothstep(0.0, 1.3, uPlayerPos.y));
     emissive += uThrusterColor * repGlow * (0.55 + 0.45 * max(dot(N, vec3(0.0, 1.0, 0.0)), 0.0)) * 1.15;
 
     // Twin headlight shimmer racing ahead across displaced flood waves
     float ahead = -(vWorldPos.z - uPlayerPos.z);
     if (ahead > 0.1 && ahead < 16.0) {
         float spread = 0.28 + ahead * 0.11;
-        float cone = smoothstep(spread, 0.0, abs(vWorldPos.x - uPlayerPos.x)) * smoothstep(16.0, 0.5, ahead);
+        float cone = (1.0 - smoothstep(0.0, spread, abs(vWorldPos.x - uPlayerPos.x))) * (1.0 - smoothstep(0.5, 16.0, ahead));
         emissive += vec3(0.92, 0.97, 1.0) * cone * (0.35 + 0.65 * max(N.z, 0.0)) * 0.62;
     }
 

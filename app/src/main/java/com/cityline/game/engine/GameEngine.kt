@@ -227,6 +227,8 @@ class GameEngine(
     private var slideQueuedOnLand = false
 
     private var missionDistanceCarry = 0f
+    private var runFinalized = true
+    private var lastMissionSaveTime = 0f
 
     private var nextEntityId = 1L
     private var spawnAccumulator = 0f
@@ -333,6 +335,36 @@ class GameEngine(
         return true
     }
 
+    fun updatePlayerIdentity(rawName: String, rawAge: Int) {
+        val cleanName = rawName.trim().take(18)
+        val clampedAge = rawAge.coerceIn(1, 60)
+        profile = profile.copy(
+            playerName = cleanName,
+            playerAge = clampedAge,
+            onboardingCompleted = true
+        )
+        onProfileChanged?.invoke(profile)
+    }
+
+    /**
+     * Safely persists a live record-breaking score/distance when the app pauses
+     * or starts an in-app APK update mid-run, without ending the current run.
+     */
+    fun flushActiveRunHighScore() {
+        if (phase == GamePhase.TITLE || phase == GamePhase.GAME_OVER) return
+        val curScore = score.toInt()
+        val curDist = distanceMeters.toInt()
+        if (curScore > profile.highScore || curDist > profile.bestDistanceMeters) {
+            val newBest = maxOf(profile.highScore, curScore)
+            if (curScore > profile.highScore) isNewRecord = true
+            profile = profile.copy(
+                highScore = newBest,
+                bestDistanceMeters = maxOf(profile.bestDistanceMeters, curDist)
+            )
+            onProfileChanged?.invoke(profile)
+        }
+    }
+
     fun setPreviewUniverse(universe: UniverseId) {
         if (phase != GamePhase.TITLE || currentUniverse == universe) return
         currentUniverse = universe
@@ -343,6 +375,10 @@ class GameEngine(
     }
 
     fun startNewRun(startCity: CityId? = null, startUniverse: UniverseId = UniverseId.EARTH) {
+        if ((phase == GamePhase.PAUSED || phase == GamePhase.REVIVE_OFFER || phase == GamePhase.PLAYING) && !runFinalized) {
+            finalizeRunStats()
+        }
+        runFinalized = false
         hangarShowcaseActive = false
         hangarPreviewCraft = profile.selectedCraft
         phase = GamePhase.PLAYING
@@ -449,7 +485,9 @@ class GameEngine(
     }
 
     fun returnToTitle() {
-        if (phase == GamePhase.REVIVE_OFFER) finalizeRunStats()
+        if ((phase == GamePhase.REVIVE_OFFER || phase == GamePhase.PAUSED || phase == GamePhase.PLAYING) && !runFinalized) {
+            finalizeRunStats()
+        }
         phase = GamePhase.TITLE
         obstacles.clear()
         jumpRamps.clear()
@@ -2283,6 +2321,8 @@ class GameEngine(
     }
 
     private fun finalizeRunStats() {
+        if (runFinalized) return
+        runFinalized = true
         val finalScore = score.toInt()
         val finalDist = distanceMeters.toInt()
         var newBest = profile.highScore
@@ -2496,10 +2536,13 @@ class GameEngine(
     private fun advanceMission(kind: MissionKind, delta: Int) {
         if (delta <= 0) return
         var changed = false
+        var justCompletedOne = false
         val updated = profile.missions.map { m ->
             if (m.kind == kind && !m.completed) {
                 changed = true
-                m.copy(progress = (m.progress + delta).coerceAtMost(m.target))
+                val nextProg = (m.progress + delta).coerceAtMost(m.target)
+                if (nextProg >= m.target) justCompletedOne = true
+                m.copy(progress = nextProg)
             } else m
         }
         if (!changed) return
@@ -2513,10 +2556,15 @@ class GameEngine(
             )
             showCallout(CalloutKind.MISSION_COMPLETE, "+${MissionFactory.SET_REWARD_COINS}")
             onEvent?.invoke(GameEvent.MISSION_SET_COMPLETE)
+            lastMissionSaveTime = worldTime
+            onProfileChanged?.invoke(profile)
         } else {
             profile = profile.copy(missions = updated)
+            if (justCompletedOne || (worldTime - lastMissionSaveTime) >= 3.5f) {
+                lastMissionSaveTime = worldTime
+                onProfileChanged?.invoke(profile)
+            }
         }
-        onProfileChanged?.invoke(profile)
     }
 
     private fun pickDowntownArchetype(city: CityId, slotIndex: Int): Int {

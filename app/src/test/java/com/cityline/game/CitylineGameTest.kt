@@ -544,6 +544,17 @@ class CitylineGameTest {
             assertTrue(c.updateAvailableTitle.isNotBlank())
             assertTrue(c.updateNow.isNotBlank())
             assertTrue(c.checkForUpdates.isNotBlank())
+            assertTrue(c.onboardingWelcomeTitle.isNotBlank())
+            assertTrue(c.onboardingAgeStepTitle.isNotBlank())
+            assertTrue(c.onboardingAgeUnit.isNotBlank())
+            assertTrue(c.onboardingNameStepTitle.isNotBlank())
+            assertTrue(c.onboardingNamePlaceholder.isNotBlank())
+            assertTrue(c.onboardingNameHint.isNotBlank())
+            assertTrue(c.onboardingContinue.isNotBlank())
+            assertTrue(c.onboardingBack.isNotBlank())
+            assertTrue(c.onboardingStart.isNotBlank())
+            assertTrue(c.pilotProfileLabel.isNotBlank())
+            assertTrue(c.editProfile.isNotBlank())
         }
     }
 
@@ -613,5 +624,80 @@ class CitylineGameTest {
         assertFalse(uc.isNewerVersion("2.5.3-updater", "v1.9.9"))
         assertFalse(uc.isNewerVersion("", "v2.5.3"))
         assertFalse(uc.isNewerVersion("2.5.3", "invalid-tag"))
+    }
+
+    @Test
+    fun pilotOnboardingAndLosslessProfileMergePreserveHighScores() {
+        val engine = GameEngine(Random(123))
+        var saveCount = 0
+        engine.onProfileChanged = { saveCount++ }
+
+        // 1. First-launch onboarding identity: clamps age 1..60, trims & caps name at 18 chars
+        assertFalse(engine.profile.onboardingCompleted)
+        engine.updatePlayerIdentity("   Walksan Pilot Extra Long Name  ", 99)
+        assertTrue(engine.profile.onboardingCompleted)
+        assertEquals(60, engine.profile.playerAge)
+        assertEquals(18, engine.profile.playerName.length)
+        assertEquals("Walksan Pilot Extr", engine.profile.playerName)
+        assertTrue(saveCount >= 1)
+
+        engine.updatePlayerIdentity("  Alpha  ", 0)
+        assertEquals(1, engine.profile.playerAge)
+        assertEquals("Alpha", engine.profile.playerName)
+
+        // 2. Active run high-score flush works mid-run without stopping PLAYING phase
+        engine.startNewRun(CityId.ISTANBUL)
+        repeat(150) {
+            engine.player.invulnerableTimer = 1.0f
+            engine.update(0.02f)
+        }
+        assertTrue("Expected positive live score during run", engine.score > 1f)
+        val liveScore = engine.score.toInt()
+        engine.flushActiveRunHighScore()
+        assertEquals(GamePhase.PLAYING, engine.phase)
+        assertEquals(liveScore, engine.profile.highScore)
+        assertTrue(engine.profile.bestDistanceMeters > 0)
+
+        // 3. Returning to title from PAUSED finalizes high score & topRuns cleanly without double-counting
+        engine.pause()
+        assertEquals(GamePhase.PAUSED, engine.phase)
+        val runsBefore = engine.profile.totalRunsCompleted
+        engine.returnToTitle()
+        assertEquals(GamePhase.TITLE, engine.phase)
+        assertEquals(runsBefore + 1, engine.profile.totalRunsCompleted)
+        assertTrue(engine.profile.highScore >= liveScore)
+        assertTrue(engine.profile.topRuns.any { it.score >= liveScore })
+        // Second returnToTitle must not double-count
+        engine.returnToTitle()
+        assertEquals(runsBefore + 1, engine.profile.totalRunsCompleted)
+
+        // 4. Lossless profile merge recovers wiped SharedPreferences from JSON backup
+        val backupProfile = PlayerProfile(
+            playerName = "Walksan",
+            playerAge = 24,
+            onboardingCompleted = true,
+            highScore = 18450,
+            bestDistanceMeters = 1420,
+            walletCoins = 750,
+            totalRunsCompleted = 9,
+            unlockedCrafts = setOf(HoverCraftModel.VORTEX, HoverCraftModel.SOLARIS),
+            selectedCraft = HoverCraftModel.SOLARIS,
+            topRuns = listOf(
+                com.cityline.game.model.RunRecord(18450, 1420, 4, HoverCraftModel.SOLARIS),
+                com.cityline.game.model.RunRecord(9200, 760, 2, HoverCraftModel.VORTEX)
+            )
+        )
+        val wipedPrimary = PlayerProfile() // Simulates reset/corrupted SharedPreferences after update
+        val recovered = com.cityline.game.storage.ProfileCodec.mergeProfiles(wipedPrimary, backupProfile)
+        assertEquals(18450, recovered.highScore)
+        assertEquals(1420, recovered.bestDistanceMeters)
+        assertEquals(750, recovered.walletCoins)
+        assertEquals(9, recovered.totalRunsCompleted)
+        assertEquals(2, recovered.topRuns.size)
+        assertEquals(18450, recovered.topRuns.first().score)
+        assertTrue(HoverCraftModel.SOLARIS in recovered.unlockedCrafts)
+        assertEquals("Walksan", recovered.playerName)
+        assertEquals(24, recovered.playerAge)
+        assertTrue(recovered.onboardingCompleted)
     }
 }

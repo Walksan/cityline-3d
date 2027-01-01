@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -29,6 +30,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
@@ -103,6 +106,7 @@ fun CitylineUiLayer(
     updateState: UpdateUiState,
     onStartRun: (CityId?, UniverseId) -> Unit,
     onSelectUniversePreview: (UniverseId) -> Unit,
+    onSavePlayerIdentity: (String, Int) -> Unit,
     onPause: () -> Unit,
     onResume: () -> Unit,
     onReturnToTitle: () -> Unit,
@@ -126,9 +130,10 @@ fun CitylineUiLayer(
     var openSheet by remember { mutableStateOf(HomeSheet.NONE) }
     var chosenStartCity by remember { mutableStateOf<CityId?>(null) }
     var chosenUniverse by remember { mutableStateOf(UniverseId.EARTH) }
+    var editingProfile by remember { mutableStateOf(false) }
 
     // Keep native C++20 3D Hangar Turntable Camera synced cleanly with Hangar modal state
-    val hangarLive = hud.phase == GamePhase.TITLE && openSheet == HomeSheet.HANGAR
+    val hangarLive = hud.phase == GamePhase.TITLE && openSheet == HomeSheet.HANGAR && profile.onboardingCompleted && !editingProfile
     LaunchedEffect(hangarLive) {
         onHangarVisibilityChanged(hangarLive, profile.selectedCraft)
     }
@@ -258,6 +263,7 @@ fun CitylineUiLayer(
                     onClose = { openSheet = HomeSheet.NONE }
                 )
                 HomeSheet.SETTINGS -> SettingsModal(
+                    profile = profile,
                     copy = copy,
                     settings = settings,
                     language = language,
@@ -265,19 +271,40 @@ fun CitylineUiLayer(
                     onSettingsChanged = onSettingsChanged,
                     onLanguageSelected = onLanguageSelected,
                     onManualCheckUpdates = onManualCheckUpdates,
+                    onEditProfile = {
+                        openSheet = HomeSheet.NONE
+                        editingProfile = true
+                    },
                     onClose = { openSheet = HomeSheet.NONE }
                 )
                 HomeSheet.NONE -> Unit
             }
 
-            val release = updateState.available
-            if (release != null && !updateState.dismissed) {
-                UpdateAvailableModal(
+            // First-launch Pilot Onboarding (Age 1-60 + Name/Nickname) or Profile Edit
+            if (!profile.onboardingCompleted || editingProfile) {
+                PilotOnboardingModal(
+                    initialName = profile.playerName,
+                    initialAge = if (profile.playerAge in 1..60) profile.playerAge else 18,
+                    canDismiss = profile.onboardingCompleted && editingProfile,
                     copy = copy,
-                    updateState = updateState,
-                    onUpdateNow = onStartUpdateDownload,
-                    onLater = onDismissUpdate
+                    language = language,
+                    onLanguageSelected = onLanguageSelected,
+                    onComplete = { name, age ->
+                        onSavePlayerIdentity(name, age)
+                        editingProfile = false
+                    },
+                    onCancel = { editingProfile = false }
                 )
+            } else {
+                val release = updateState.available
+                if (release != null && !updateState.dismissed) {
+                    UpdateAvailableModal(
+                        copy = copy,
+                        updateState = updateState,
+                        onUpdateNow = onStartUpdateDownload,
+                        onLater = onDismissUpdate
+                    )
+                }
             }
         }
     }
@@ -501,17 +528,26 @@ private fun TitleScreenOverlay(
                 .padding(bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            if (profile.highScore > 0) {
+            if (profile.playerName.isNotBlank() || profile.highScore > 0) {
                 Row(
                     modifier = Modifier
                         .align(Alignment.CenterHorizontally)
                         .clip(RoundedCornerShape(12.dp))
                         .background(TransitBadgeBg)
-                        .padding(horizontal = 18.dp, vertical = 7.dp),
-                    horizontalArrangement = Arrangement.spacedBy(20.dp)
+                        .padding(horizontal = 16.dp, vertical = 7.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    SmallStatChip(copy.best, profile.highScore.toString())
-                    SmallStatChip(copy.distance, "${profile.bestDistanceMeters} m")
+                    if (profile.playerName.isNotBlank()) {
+                        SmallStatChip(
+                            label = if (profile.playerAge > 0) "${profile.playerAge} ${copy.onboardingAgeUnit}" else copy.pilotProfileLabel,
+                            value = profile.playerName
+                        )
+                    }
+                    if (profile.highScore > 0) {
+                        SmallStatChip(copy.best, profile.highScore.toString())
+                        SmallStatChip(copy.distance, "${profile.bestDistanceMeters} m")
+                    }
                 }
             }
 
@@ -1649,6 +1685,7 @@ private fun TrophiesModal(
 
 @Composable
 private fun SettingsModal(
+    profile: PlayerProfile,
     copy: LocalizedText,
     settings: GameSettings,
     language: AppLanguage,
@@ -1656,6 +1693,7 @@ private fun SettingsModal(
     onSettingsChanged: (GameSettings) -> Unit,
     onLanguageSelected: (AppLanguage) -> Unit,
     onManualCheckUpdates: () -> Unit,
+    onEditProfile: () -> Unit,
     onClose: () -> Unit
 ) {
     Box(
@@ -1673,6 +1711,7 @@ private fun SettingsModal(
                 .shadow(16.dp, RoundedCornerShape(22.dp))
                 .clip(RoundedCornerShape(22.dp))
                 .background(PaperCream)
+                .verticalScroll(rememberScrollState())
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth().background(InkNavy).padding(horizontal = 18.dp, vertical = 14.dp),
@@ -1681,6 +1720,47 @@ private fun SettingsModal(
             ) {
                 Text(copy.settings, color = Color.White, fontWeight = FontWeight.Black, fontSize = 18.sp, letterSpacing = 1.5.sp)
                 LanguagePills(selected = language, onSelect = onLanguageSelected)
+            }
+
+            // Pilot Profile Identity Row (Name / Nickname + Age)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, top = 14.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(PaperSurface)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = copy.pilotProfileLabel,
+                        color = InkMuted,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 9.sp,
+                        letterSpacing = 0.8.sp
+                    )
+                    Text(
+                        text = if (profile.playerName.isNotBlank()) {
+                            "${profile.playerName}  ·  ${profile.playerAge} ${copy.onboardingAgeUnit}"
+                        } else {
+                            "—"
+                        },
+                        color = InkNavy,
+                        fontWeight = FontWeight.Black,
+                        fontSize = 13.sp
+                    )
+                }
+                TactileButton(
+                    label = copy.editProfile,
+                    bgColor = InkNavy,
+                    lipColor = Color(0xFF0D1622),
+                    textColor = Color.White,
+                    fontSize = 10,
+                    onClick = onEditProfile,
+                    modifier = Modifier.height(34.dp)
+                )
             }
 
             SettingsControlsBlock(
@@ -1736,6 +1816,365 @@ private fun SettingsModal(
                 onClick = onClose,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp).height(48.dp)
             )
+        }
+    }
+}
+
+/**
+ * First-launch 2-Step Pilot Onboarding Modal:
+ * Step 1: Selectable Age Picker (1 to 60 years old via slider, -/+ steppers & scrollable 1..60 chips)
+ * Step 2: Name / Nickname Entry with quick-pick pilot callsigns & validation!
+ */
+@Composable
+private fun PilotOnboardingModal(
+    initialName: String,
+    initialAge: Int,
+    canDismiss: Boolean,
+    copy: LocalizedText,
+    language: AppLanguage,
+    onLanguageSelected: (AppLanguage) -> Unit,
+    onComplete: (String, Int) -> Unit,
+    onCancel: () -> Unit
+) {
+    var step by remember { mutableStateOf(0) } // 0 = Age (1..60), 1 = Name / Nickname
+    var selectedAge by remember { mutableStateOf(initialAge.coerceIn(1, 60)) }
+    var nameInput by remember { mutableStateOf(initialName) }
+    val trimmedName = nameInput.trim()
+    val nameValid = trimmedName.length >= 2
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xC8101824))
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .imePadding()
+            .padding(horizontal = 18.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .shadow(20.dp, RoundedCornerShape(24.dp))
+                .clip(RoundedCornerShape(24.dp))
+                .background(PaperCream)
+                .verticalScroll(rememberScrollState())
+        ) {
+            // Header with Step Pill + Language Switcher
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(InkNavy)
+                    .padding(horizontal = 18.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(SignalAmber)
+                            .padding(horizontal = 9.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = "${step + 1} / 2",
+                            color = InkNavy,
+                            fontWeight = FontWeight.Black,
+                            fontSize = 11.sp
+                        )
+                    }
+                    LanguagePills(selected = language, onSelect = onLanguageSelected)
+                }
+                Text(
+                    text = copy.onboardingWelcomeTitle,
+                    color = Color.White,
+                    fontWeight = FontWeight.Black,
+                    fontSize = 20.sp,
+                    letterSpacing = 1.2.sp
+                )
+            }
+
+            if (step == 0) {
+                // === STEP 1: SELECTABLE AGE (1 - 60) ===
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 18.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Text(
+                        text = copy.onboardingAgeStepTitle,
+                        color = InkNavy,
+                        fontWeight = FontWeight.Black,
+                        fontSize = 14.sp,
+                        letterSpacing = 0.8.sp
+                    )
+
+                    // Big central age readout flanked by crisp - / + buttons
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(18.dp)
+                    ) {
+                        TactileButton(
+                            label = "-",
+                            bgColor = PaperSurface,
+                            lipColor = Color(0xFFC5BAA8),
+                            textColor = InkNavy,
+                            fontSize = 22,
+                            enabled = selectedAge > 1,
+                            onClick = { if (selectedAge > 1) selectedAge-- },
+                            modifier = Modifier.size(52.dp)
+                        )
+                        Column(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(InkNavy)
+                                .border(2.5.dp, SignalAmber, RoundedCornerShape(16.dp))
+                                .padding(horizontal = 26.dp, vertical = 12.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = selectedAge.toString(),
+                                style = TextStyle(
+                                    color = SignalAmber,
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = 38.sp,
+                                    fontFeatureSettings = "tnum"
+                                )
+                            )
+                            Text(
+                                text = copy.onboardingAgeUnit,
+                                color = Color.White.copy(alpha = 0.8f),
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 10.sp,
+                                letterSpacing = 1.4.sp
+                            )
+                        }
+                        TactileButton(
+                            label = "+",
+                            bgColor = PaperSurface,
+                            lipColor = Color(0xFFC5BAA8),
+                            textColor = InkNavy,
+                            fontSize = 22,
+                            enabled = selectedAge < 60,
+                            onClick = { if (selectedAge < 60) selectedAge++ },
+                            modifier = Modifier.size(52.dp)
+                        )
+                    }
+
+                    // Smooth 1..60 Slider
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Slider(
+                            value = selectedAge.toFloat(),
+                            onValueChange = { selectedAge = it.roundToInt().coerceIn(1, 60) },
+                            valueRange = 1f..60f,
+                            steps = 58,
+                            colors = SliderDefaults.colors(
+                                thumbColor = SignalAmber,
+                                activeTrackColor = InkNavy,
+                                inactiveTrackColor = PaperSurface
+                            )
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("1", color = InkMuted, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                            Text("15", color = InkMuted, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                            Text("30", color = InkMuted, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                            Text("45", color = InkMuted, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                            Text("60", color = InkMuted, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                        }
+                    }
+
+                    // Horizontally scrollable numbered chips for all ages 1..60
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        for (ageVal in 1..60) {
+                            val picked = selectedAge == ageVal
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (picked) SignalAmber else PaperSurface)
+                                    .border(
+                                        width = 1.dp,
+                                        color = if (picked) SignalAmberDark else Color.Transparent,
+                                        shape = RoundedCornerShape(10.dp)
+                                    )
+                                    .clickable { selectedAge = ageVal }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = ageVal.toString(),
+                                    color = InkNavy,
+                                    fontWeight = if (picked) FontWeight.Black else FontWeight.Bold,
+                                    fontSize = 13.sp
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(4.dp))
+                    TactileButton(
+                        label = copy.onboardingContinue,
+                        bgColor = SignalAmber,
+                        lipColor = SignalAmberDark,
+                        textColor = InkNavy,
+                        fontSize = 15,
+                        onClick = { step = 1 },
+                        modifier = Modifier.fillMaxWidth().height(52.dp)
+                    )
+                    if (canDismiss) {
+                        TactileButton(
+                            label = copy.close,
+                            bgColor = PaperSurface,
+                            lipColor = Color(0xFFC5BAA8),
+                            textColor = InkNavy,
+                            fontSize = 13,
+                            onClick = onCancel,
+                            modifier = Modifier.fillMaxWidth().height(44.dp)
+                        )
+                    }
+                }
+            } else {
+                // === STEP 2: NAME / NICKNAME ENTRY ===
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 18.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = copy.onboardingNameStepTitle,
+                            color = InkNavy,
+                            fontWeight = FontWeight.Black,
+                            fontSize = 14.sp,
+                            letterSpacing = 0.8.sp
+                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(InkNavy)
+                                .padding(horizontal = 9.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = "$selectedAge ${copy.onboardingAgeUnit}",
+                                color = SignalAmber,
+                                fontWeight = FontWeight.Black,
+                                fontSize = 11.sp
+                            )
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = nameInput,
+                        onValueChange = { raw ->
+                            val clean = raw.replace("\n", "").take(18)
+                            nameInput = clean
+                        },
+                        singleLine = true,
+                        placeholder = {
+                            Text(
+                                text = copy.onboardingNamePlaceholder,
+                                color = InkMuted,
+                                fontSize = 14.sp
+                            )
+                        },
+                        textStyle = TextStyle(
+                            color = InkNavy,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = SignalAmberDark,
+                            unfocusedBorderColor = InkNavy.copy(alpha = 0.30f),
+                            focusedContainerColor = Color.White,
+                            unfocusedContainerColor = Color.White,
+                            cursorColor = InkNavy
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    if (!nameValid) {
+                        Text(
+                            text = copy.onboardingNameHint,
+                            color = InkMuted,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 11.sp,
+                            modifier = Modifier.align(Alignment.Start)
+                        )
+                    }
+
+                    // Quick-pick pilot nickname chips
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf("ALPHA", "NOVA", "TURBO", "VORTEX", "SKYLINE").forEach { suggestion ->
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(PaperSurface)
+                                    .clickable { nameInput = suggestion }
+                                    .padding(horizontal = 11.dp, vertical = 7.dp)
+                            ) {
+                                Text(
+                                    text = suggestion,
+                                    color = InkNavy,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 11.sp
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(4.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        TactileButton(
+                            label = copy.onboardingBack,
+                            bgColor = PaperSurface,
+                            lipColor = Color(0xFFC5BAA8),
+                            textColor = InkNavy,
+                            fontSize = 13,
+                            onClick = { step = 0 },
+                            modifier = Modifier.weight(0.42f).height(52.dp)
+                        )
+                        TactileButton(
+                            label = copy.onboardingStart,
+                            bgColor = if (nameValid) EmeraldOk else Color(0xFFBDC3C7),
+                            lipColor = if (nameValid) EmeraldOkDark else Color(0xFF95A5A6),
+                            textColor = Color.White,
+                            fontSize = 14,
+                            enabled = nameValid,
+                            onClick = {
+                                if (nameValid) onComplete(trimmedName, selectedAge)
+                            },
+                            modifier = Modifier.weight(0.58f).height(52.dp)
+                        )
+                    }
+                }
+            }
         }
     }
 }

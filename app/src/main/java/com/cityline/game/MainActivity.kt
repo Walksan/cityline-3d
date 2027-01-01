@@ -43,6 +43,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var soundEngine: SoundEngine
     private var glView: City3DGLSurfaceView? = null
     private val updateExecutor = Executors.newSingleThreadExecutor()
+    private val saveExecutor = Executors.newSingleThreadExecutor()
     private var pendingInstallApk: File? = null
 
     private var hudState by mutableStateOf(HudSnapshot())
@@ -74,7 +75,7 @@ class MainActivity : ComponentActivity() {
             applySettings(settingsState)
             onProfileChanged = { updated ->
                 runOnUiThread { profileState = updated }
-                storage.saveProfile(updated)
+                saveExecutor.execute { storage.saveProfile(updated) }
             }
             onEvent = { event -> handleGameEvent(event) }
         }
@@ -105,6 +106,12 @@ class MainActivity : ComponentActivity() {
                     },
                     onSelectUniversePreview = { universe ->
                         glView?.runOnEngine { engine.setPreviewUniverse(universe) }
+                    },
+                    onSavePlayerIdentity = { name, age ->
+                        glView?.runOnEngine {
+                            engine.updatePlayerIdentity(name, age)
+                            storage.saveProfile(engine.profile)
+                        }
                     },
                     onPause = {
                         glView?.runOnEngine { engine.pause() }
@@ -241,6 +248,9 @@ class MainActivity : ComponentActivity() {
                     return@runOnUiThread
                 }
                 updateState = updateState.copy(downloading = false, downloadProgress = 1f)
+                // Flush all records & profile synchronously to both stores before installer stops the app!
+                engine.flushActiveRunHighScore()
+                storage.saveProfile(engine.profile)
                 val launched = runCatching { UpdateChecker.launchApkInstall(this, downloaded) }.getOrDefault(false)
                 if (!launched) {
                     pendingInstallApk = downloaded
@@ -303,26 +313,40 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        soundEngine.onResume()
         glView?.onResume()
         val pending = pendingInstallApk
         if (pending != null && pending.exists() && packageManager.canRequestPackageInstalls()) {
             pendingInstallApk = null
             updateState = updateState.copy(needsInstallPermission = false)
+            engine.flushActiveRunHighScore()
+            storage.saveProfile(engine.profile)
             runCatching { UpdateChecker.launchApkInstall(this, pending) }
         }
     }
 
     override fun onPause() {
         super.onPause()
+        soundEngine.onPause()
+        engine.flushActiveRunHighScore()
+        storage.saveProfile(engine.profile)
         if (engine.phase == GamePhase.PLAYING) {
             glView?.runOnEngine { engine.pause() }
         }
         glView?.onPause()
     }
 
+    override fun onStop() {
+        super.onStop()
+        engine.flushActiveRunHighScore()
+        storage.saveProfile(engine.profile)
+    }
+
     override fun onDestroy() {
         super.onDestroy()
+        storage.saveProfile(engine.profile)
         updateExecutor.shutdownNow()
+        saveExecutor.shutdownNow()
         glView?.releaseGl()
         soundEngine.release()
     }
