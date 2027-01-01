@@ -2417,8 +2417,17 @@ private fun SettingsControlsBlock(
 
         // Music Audio Settings Card (top: Music List button, bottom: Volume slider + On/Off toggle)
         var showMusicList by remember { mutableStateOf(false) }
-        val activeTrackTitle = com.cityline.game.audio.MusicCatalog.byId(settings.selectedMusicTrackId)?.displayTitle
-            ?: copy.musicAutoPlaylist
+        val musicContext = androidx.compose.ui.platform.LocalContext.current
+        val activeTrackMeta = remember(settings.selectedMusicTrackId) {
+            com.cityline.game.audio.MusicCatalog.byId(settings.selectedMusicTrackId)?.let { track ->
+                com.cityline.game.audio.MusicCatalog.readTrackMeta(musicContext, track)
+            }
+        }
+        val activeTrackLabel = when {
+            activeTrackMeta == null -> copy.musicAutoPlaylist
+            !activeTrackMeta.artist.isNullOrBlank() -> "${activeTrackMeta.title} — ${activeTrackMeta.artist}"
+            else -> activeTrackMeta.title
+        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -2437,7 +2446,7 @@ private fun SettingsControlsBlock(
 
             // Top button: Music List
             TactileButton(
-                label = "${copy.musicListButton}  ·  $activeTrackTitle",
+                label = "${copy.musicListButton}  ·  $activeTrackLabel",
                 bgColor = InkNavy,
                 lipColor = Color(0xFF0D1622),
                 textColor = Color.White,
@@ -2527,6 +2536,13 @@ private fun MusicListModal(
     onSelectTrack: (String) -> Unit,
     onClose: () -> Unit
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val trackMetas = remember {
+        com.cityline.game.audio.MusicCatalog.tracks.map { track ->
+            track to com.cityline.game.audio.MusicCatalog.readTrackMeta(context, track)
+        }
+    }
+
     androidx.compose.ui.window.Dialog(onDismissRequest = onClose) {
         Column(
             modifier = Modifier
@@ -2561,7 +2577,7 @@ private fun MusicListModal(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(340.dp)
+                    .height(360.dp)
                     .verticalScroll(rememberScrollState())
                     .padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -2577,17 +2593,41 @@ private fun MusicListModal(
                     modifier = Modifier.fillMaxWidth().height(42.dp)
                 )
 
-                com.cityline.game.audio.MusicCatalog.tracks.forEachIndexed { idx, track ->
+                trackMetas.forEachIndexed { idx, (track, meta) ->
                     val sel = selectedTrackId == track.id
-                    TactileButton(
-                        label = "${idx + 1}.  ${track.displayTitle}",
-                        bgColor = if (sel) SignalAmber else PaperSurface,
-                        lipColor = if (sel) SignalAmberDark else Color(0xFFC5BAA8),
-                        textColor = InkNavy,
-                        fontSize = 12,
-                        onClick = { onSelectTrack(track.id) },
-                        modifier = Modifier.fillMaxWidth().height(42.dp)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (sel) SignalAmberDark else Color(0xFFC5BAA8))
+                            .padding(bottom = 3.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (sel) SignalAmber else PaperSurface)
+                                .clickable { onSelectTrack(track.id) }
+                                .padding(horizontal = 12.dp, vertical = 9.dp)
+                        ) {
+                            Text(
+                                text = "${idx + 1}.  ${meta.title}",
+                                color = InkNavy,
+                                fontWeight = FontWeight.Black,
+                                fontSize = 12.sp,
+                                maxLines = 1
+                            )
+                            if (!meta.artist.isNullOrBlank()) {
+                                Text(
+                                    text = meta.artist,
+                                    color = if (sel) Color(0xFF2B3A4D) else InkMuted,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 10.sp,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
                 }
             }
 

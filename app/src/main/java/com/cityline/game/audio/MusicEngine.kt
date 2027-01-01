@@ -2,12 +2,19 @@ package com.cityline.game.audio
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
+import java.util.concurrent.ConcurrentHashMap
 
 data class MusicTrack(
     val id: String,
     val assetPath: String,
     val displayTitle: String
+)
+
+data class MusicTrackMeta(
+    val title: String,
+    val artist: String?
 )
 
 object MusicCatalog {
@@ -25,7 +32,33 @@ object MusicCatalog {
         MusicTrack("cityline_mix", "music/cityline_mix.mp3", "Cityline Mix")
     )
 
+    private val metaCache = ConcurrentHashMap<String, MusicTrackMeta>()
+
     fun byId(id: String): MusicTrack? = tracks.firstOrNull { it.id == id }
+
+    fun readTrackMeta(context: Context, track: MusicTrack): MusicTrackMeta {
+        metaCache[track.id]?.let { return it }
+        val meta = runCatching {
+            val retriever = MediaMetadataRetriever()
+            try {
+                context.assets.openFd(track.assetPath).use { afd ->
+                    retriever.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+                }
+                val title = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: track.displayTitle
+                val artist = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+                MusicTrackMeta(title = title, artist = artist)
+            } finally {
+                runCatching { retriever.release() }
+            }
+        }.getOrDefault(MusicTrackMeta(title = track.displayTitle, artist = null))
+        metaCache[track.id] = meta
+        return meta
+    }
 }
 
 /**
