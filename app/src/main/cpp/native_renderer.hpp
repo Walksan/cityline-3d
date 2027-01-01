@@ -8,6 +8,7 @@
 #include "shaders.hpp"
 #include "mesh_gen.hpp"
 #include "particle_system.hpp"
+#include "voxel_textures.hpp"
 
 #ifndef GL_TEXTURE_MAX_ANISOTROPY_EXT
 #define GL_TEXTURE_MAX_ANISOTROPY_EXT 0x84FE
@@ -58,6 +59,7 @@ public:
         compositeProg_ = shaders::linkProgram(shaders::kQuadVert, shaders::kCompositeFrag);
 
         meshes_.init();
+        voxelTex_.init();
         particles_.reset();
         debris_.reset();
         std::memset(wakeTrail_, 0, sizeof(wakeTrail_));
@@ -109,6 +111,7 @@ public:
     void destroy() {
         destroyPostFbos();
         destroyTextures();
+        voxelTex_.destroy();
         meshes_.destroy();
         if (skyProg_) glDeleteProgram(skyProg_);
         if (worldProg_) glDeleteProgram(worldProg_);
@@ -150,6 +153,8 @@ public:
             particles_.emitWaterSplash(x, y, glZ, vx, vy, glVz, str, lastQuality_);
         } else if (kind == 6) {
             debris_.emitBuildingCrack(x, y, glZ, colA, colB, particles_);
+        } else if (kind == 7) {
+            particles_.emitBurst(x, y, glZ, 48, colA, colB, 7.2f, false);
         } else {
             debris_.emitSteamBlast(x, y, glZ, colA, colB, particles_);
         }
@@ -226,6 +231,12 @@ public:
         const float crashVx          = header[53];
         const float crashVz          = header[54];
         const float earthquakeLevel  = std::clamp(header[55], 0.0f, 1.0f);
+        const int   universeId       = std::clamp(static_cast<int>(header[56]), 0, 1);
+        const bool  isVoxel          = (universeId == 1) && voxelTex_.ready;
+        const float voxelModeF       = isVoxel ? 1.0f : 0.0f;
+        const float portalZ          = header[57];
+        const int   portalTargetUni  = std::clamp(static_cast<int>(header[58]), 0, 1);
+        const float portalWarp       = std::clamp(header[59], 0.0f, 1.0f);
 
         const int   thrusterHex      = palette[24];
         const int   hangarThrustHex  = palette[25];
@@ -286,8 +297,8 @@ public:
 
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
-        // 1. Sky Dome
-        drawSkyDome(palette, hangarActive > 0 ? 0.0f : (crashActive > 0 ? crashX : playerX), rainIntensity, blackout, worldTime);
+        // 1. Sky Dome (Photorealistic Earth Sky vs 16x16 Voxel Square Sun & Cube Clouds!)
+        drawSkyDome(palette, hangarActive > 0 ? 0.0f : (crashActive > 0 ? crashX : playerX), rainIntensity, blackout, worldTime, voxelModeF);
 
         // 2. Dynamic 3D Camera (Hangar Showroom vs Cinematic Crash Cam vs Chase Gameplay)
         float aspect = static_cast<float>(viewW_) / static_cast<float>(viewH_);
@@ -395,25 +406,34 @@ public:
             glUniform1f(uZoneSplitZ_, -zoneTransZ);
         }
         glUniform1f(uWorldTime_, worldTime);
+        glUniform1f(uVoxelMode_, voxelModeF);
         setUniformColor3(uWinLit_, palette[10]);
         setUniformColor3(uAsphalt_, palette[15]);
         setUniformColor3(uSidewalk_, palette[13]);
         setUniformColor3(uCurb_, palette[14]);
         setUniformColor3(uLane_, palette[17]);
 
-        // 4. 3D Textured PBR City Avenue (Slot 0=Asphalt, Slot 1=Sidewalk, Slot 11=Park Grass, Slot 12=Ocean/Flood Water!)
-        bindPrimaryPbrSlot(0);
-        bindSecondaryPbrSlot(1);
-        bindTertiaryPbrSlot(kGrassSlot);
-        bindQuaternaryPbrSlot(kWaterSlot);
+        // 4. 3D Textured Avenue (Photorealistic Earth PBR vs 16x16 Crisp Pixel-Art Voxel Terrain!)
+        if (isVoxel) {
+            bindVoxelRoadTextures();
+        } else {
+            bindPrimaryPbrSlot(0);
+            bindSecondaryPbrSlot(1);
+            bindTertiaryPbrSlot(kGrassSlot);
+            bindQuaternaryPbrSlot(kWaterSlot);
+        }
         drawMesh(meshes_.roadPlane, Mat4::identity(), 2, 0xFFFFFFFF);
 
-        // 5. 3D Iconic City Horizon Landmark
+        // 5. 3D Iconic Horizon Landmark
         int cityTexSlot = 2 + cityId;
-        bindPrimaryPbrSlot(cityTexSlot);
-        drawLandmark(cityId, palette, worldTime);
+        if (isVoxel) {
+            drawVoxelLandmark(worldTime);
+        } else {
+            bindPrimaryPbrSlot(cityTexSlot);
+            drawLandmark(cityId, palette, worldTime);
+        }
 
-        // 6. 6 Seamless District Zones + 7 Distinct 3D Building Archetypes + 3-Stage Earthquake Collapse (Stride 14)!
+        // 6. 6 Seamless District Zones + 7 Building Archetypes / Voxel Structures + 3-Stage Earthquake Collapse (Stride 14)!
         for (int i = 0; i < bCount; ++i) {
             const float* b = buildings + i * 14;
             float bx = b[0], bz = b[1], bw = b[2], bh = b[3], bd = b[4];
@@ -460,43 +480,52 @@ public:
                 applyBldgXform_ = false;
             }
 
-            switch (bZone) {
-                case 1:
-                    drawBridgeSegment(bx, bz, bd, arch, palette, quality, worldTime);
-                    break;
-                case 2:
-                    drawTunnelSegment(bx, bz, bd, arch, palette, quality, blackout, worldTime);
-                    break;
-                case 3:
-                    drawHarborSegment(bx, bz, bw, bh, bd, variant, arch, palette, quality, worldTime);
-                    bindPrimaryPbrSlot(cityTexSlot);
-                    break;
-                case 4:
-                    drawParkSegment(bx, bz, bw, bh, bd, arch, cityId, palette, quality);
-                    bindPrimaryPbrSlot(cityTexSlot);
-                    break;
-                case 5:
-                    drawBazaarSegment(bx, bz, bw, bh, bd, variant, arch, palette, quality, worldTime);
-                    break;
-                default:
-                    drawDowntownBuilding(bx, bz, bw, bh, bd, variant, hasAwning, arch, cityId, palette, quality, blackout, worldTime);
-                    break;
+            if (isVoxel) {
+                drawVoxelSegment(bx, bz, bw, bh, bd, variant, bZone, arch, quality, worldTime);
+            } else {
+                switch (bZone) {
+                    case 1:
+                        drawBridgeSegment(bx, bz, bd, arch, palette, quality, worldTime);
+                        break;
+                    case 2:
+                        drawTunnelSegment(bx, bz, bd, arch, palette, quality, blackout, worldTime);
+                        break;
+                    case 3:
+                        drawHarborSegment(bx, bz, bw, bh, bd, variant, arch, palette, quality, worldTime);
+                        bindPrimaryPbrSlot(cityTexSlot);
+                        break;
+                    case 4:
+                        drawParkSegment(bx, bz, bw, bh, bd, arch, cityId, palette, quality);
+                        bindPrimaryPbrSlot(cityTexSlot);
+                        break;
+                    case 5:
+                        drawBazaarSegment(bx, bz, bw, bh, bd, variant, arch, palette, quality, worldTime);
+                        break;
+                    default:
+                        drawDowntownBuilding(bx, bz, bw, bh, bd, variant, hasAwning, arch, cityId, palette, quality, blackout, worldTime);
+                        break;
+                }
             }
             applyBldgXform_ = false;
 
             if (drawStumpCap) {
-                // Jagged broken concrete rim & twisted steel rebar atop the snapped sidewalk stump!
-                drawMesh(meshes_.unitBox, trsBox(bx, stumpH - 0.08f, glZ, bw * 1.04f, 0.16f, bd * 0.96f), 0, 0xFF525B66);
-                for (int r = -1; r <= 1; ++r) {
-                    Mat4 rb = mul(Mat4::translate(bx + r * (bw * 0.24f), stumpH + 0.04f, glZ + r * 0.4f),
-                              mul(Mat4::rotateZ(-sideSign * (24.0f + r * 9.0f)), Mat4::scale(0.055f, 0.62f, 0.055f)));
-                    drawMesh(meshes_.unitBox, rb, 0, 0xFF2B3440);
+                if (isVoxel) {
+                    bindVoxelTex(VoxelTextureSet::kCobble);
+                    drawMesh(meshes_.unitBox, trsBox(bx, stumpH - 0.12f, glZ, bw * 1.02f, 0.24f, bd * 0.96f), 9, 0xFFFFFFFF);
+                } else {
+                    // Jagged broken concrete rim & twisted steel rebar atop the snapped sidewalk stump!
+                    drawMesh(meshes_.unitBox, trsBox(bx, stumpH - 0.08f, glZ, bw * 1.04f, 0.16f, bd * 0.96f), 0, 0xFF525B66);
+                    for (int r = -1; r <= 1; ++r) {
+                        Mat4 rb = mul(Mat4::translate(bx + r * (bw * 0.24f), stumpH + 0.04f, glZ + r * 0.4f),
+                                  mul(Mat4::rotateZ(-sideSign * (24.0f + r * 9.0f)), Mat4::scale(0.055f, 0.62f, 0.055f)));
+                        drawMesh(meshes_.unitBox, rb, 0, 0xFF2B3440);
+                    }
                 }
             }
         }
         applyBldgXform_ = false;
 
-        // 7. Zone-Specific 3D Street Props (lamps, oaks, pines, harbor bollards, bazaar lanterns, bridge masts)
+        // 7. Zone-Specific 3D Street Props (Earth Props vs 16x16 Voxel Oak Trees & Torches!)
         if (quality >= 1) {
             for (int i = 0; i < pCount; ++i) {
                 const float* p = props + i * 3;
@@ -505,6 +534,25 @@ public:
                 if (pz < 0.5f || pz > 68.0f || propKind == 6) continue;
                 float glZ = -pz;
                 float inward = (px < 0.0f) ? 1.0f : -1.0f;
+
+                if (isVoxel) {
+                    if (propKind == 1 || propKind == 2) {
+                        // Chunky 16x16 Voxel Oak / Pine Tree
+                        bindVoxelTex(VoxelTextureSet::kBark);
+                        drawMesh(meshes_.unitBox, trsBox(px, 0.0f, glZ, 0.26f, 0.92f, 0.26f), 9, 0xFFFFFFFF);
+                        bindVoxelTex(VoxelTextureSet::kLeaves);
+                        drawMesh(meshes_.unitBox, trsBox(px, 0.88f, glZ, 0.88f, 0.58f, 0.88f), 9, 0xFFFFFFFF);
+                        drawMesh(meshes_.unitBox, trsBox(px, 1.44f, glZ, 0.56f, 0.42f, 0.56f), 9, 0xFFFFFFFF);
+                    } else {
+                        // Wooden Fence Post + Flickering Pixel Torch!
+                        bindVoxelTex(VoxelTextureSet::kPlanks);
+                        drawMesh(meshes_.unitBox, trsBox(px, 0.0f, glZ, 0.14f, 1.38f, 0.14f), 9, 0xFFFFFFFF);
+                        drawMesh(meshes_.unitBox, trsBox(px + inward * 0.14f, 1.30f, glZ, 0.30f, 0.10f, 0.10f), 9, 0xFFFFFFFF);
+                        int flameC = (std::sin(worldTime * 16.0f + pz) > 0.0f) ? static_cast<int>(0xFFFFD43Bu) : static_cast<int>(0xFFFF8C1Au);
+                        drawMesh(meshes_.unitBox, trsBox(px + inward * 0.24f, 1.40f, glZ, 0.14f, 0.18f, 0.14f), 3, flameC);
+                    }
+                    continue;
+                }
 
                 if (propKind == 1) {
                     // Oak tree
@@ -552,17 +600,29 @@ public:
             // === INTERACTIVE 360-DEGREE 3D HANGAR SHOWCASE TURNTABLE ===
             drawHangarShowcase(hangarCraftStyle, hangarYawDeg, hangarThrustHex, worldTime);
         } else {
-            // 8a. 3D Sloped Launch Ramps
+            // 8a. 3D Sloped Launch Ramps (Stepped Pixel Oak/Gold Stairs in Block Universe!)
             for (int i = 0; i < rCount; ++i) {
                 const float* rm = ramps + i * 5;
                 float rx = rm[0], rz = rm[1], hw = rm[2], rh = rm[3], rl = rm[4];
                 if (rz < -2.5f || rz > 84.0f) continue;
                 float glZ = -rz;
-                drawMesh(meshes_.rampMesh, trsBox(rx, 0.0f, glZ, hw * 2.0f, rh, rl), 4, 0xFFFFFFFF);
-                // Glowing launch lip strip at the elevated exit edge
-                bool pulse = (std::sin(worldTime * 8.0f + rz * 0.4f) > 0.0f);
-                int stripCol = pulse ? 0xFF38BDF8 : 0xFFFFB703;
-                drawMesh(meshes_.unitBox, trsBox(rx, rh + 0.02f, glZ - rl * 0.48f, hw * 1.85f, 0.06f, 0.12f), 3, stripCol);
+                if (isVoxel) {
+                    bindVoxelTex(VoxelTextureSet::kPlanks);
+                    for (int st = 0; st < 4; ++st) {
+                        float stepH = rh * (static_cast<float>(st + 1) * 0.25f);
+                        float stepZ = glZ + rl * 0.375f - st * (rl * 0.25f);
+                        drawMesh(meshes_.unitBox, trsBox(rx, 0.0f, stepZ, hw * 2.0f, stepH, rl * 0.26f), 9, 0xFFFFFFFF);
+                    }
+                    bool pulse = (std::sin(worldTime * 8.0f + rz * 0.4f) > 0.0f);
+                    drawMesh(meshes_.unitBox, trsBox(rx, rh + 0.02f, glZ - rl * 0.46f, hw * 1.92f, 0.08f, 0.16f), 3, pulse ? 0xFF22E58A : 0xFFFFD43B);
+                    bindPrimaryPbrSlot(kCraftHullSlot);
+                } else {
+                    drawMesh(meshes_.rampMesh, trsBox(rx, 0.0f, glZ, hw * 2.0f, rh, rl), 4, 0xFFFFFFFF);
+                    // Glowing launch lip strip at the elevated exit edge
+                    bool pulse = (std::sin(worldTime * 8.0f + rz * 0.4f) > 0.0f);
+                    int stripCol = pulse ? 0xFF38BDF8 : 0xFFFFB703;
+                    drawMesh(meshes_.unitBox, trsBox(rx, rh + 0.02f, glZ - rl * 0.48f, hw * 1.85f, 0.06f, 0.12f), 3, stripCol);
+                }
             }
 
             // 8b. All 12 Obstacle Types with Full 3D Rigid-Body Physics Transform (Stride 14)
@@ -645,30 +705,49 @@ public:
                                  mul(Mat4::rotateX(90.0f), Mat4::scale(hw * 1.15f, hw * 1.15f, 0.18f)));
                     drawObsMesh(meshes_.ringTorus, bandM, 3, 0xFFFF9F1C);
                 } else if (kind == 7) {
-                    // STEAM_VENT: Heavy manhole grate + warning pulse + towering lethal vertical steam jet
+                    // STEAM_VENT (Earth steam jet / Block Universe bubbling pixel magma geyser!)
                     float state = extra;
-                    drawMesh(meshes_.cylinder, trsBox(ox, 0.0f, oz, hw * 2.1f, 0.06f, hw * 2.1f), 4, 0xFF2A323D);
-                    if (state > 0.02f && state < 0.55f) {
-                        float warn = 0.72f + 0.28f * std::sin(worldTime * 22.0f);
-                        Mat4 wRing = mul(Mat4::translate(ox, 0.05f, oz),
-                                     mul(Mat4::rotateX(90.0f), Mat4::scale(hw * 1.2f * warn, hw * 1.2f * warn, 0.18f)));
-                        drawMesh(meshes_.ringTorus, wRing, 3, 0xFFFF9F1C);
-                        float puffY = 0.10f + std::fmod(worldTime * 1.8f, 0.35f);
-                        drawMesh(meshes_.octaSphere, trsBox(ox, puffY, oz, 0.18f, 0.14f, 0.18f), 3, 0xAAFFE5A8);
-                    } else if (state >= 0.55f) {
-                        float jFlick = 0.90f + 0.18f * std::sin(worldTime * 34.0f + ox * 5.0f);
-                        drawMesh(meshes_.cylinder, trsBox(ox, 0.04f, oz, hw * 1.35f * jFlick, oh, hw * 1.35f * jFlick), 3, 0xCCE0F7FF);
-                        drawMesh(meshes_.cylinder, trsBox(ox, 0.04f, oz, hw * 0.85f, oh * 0.92f, hw * 0.85f), 3, 0xFFFFFFFF);
-                        for (int k = 0; k < 3; ++k) {
-                            float puffH = std::fmod(worldTime * 3.8f + k * 0.55f, oh);
-                            float ps = 0.28f + (puffH / oh) * 0.32f;
-                            drawMesh(meshes_.octaSphere, trsBox(ox, puffH + 0.15f, oz, ps, ps * 0.85f, ps), 3, 0xBBFFFFFF);
+                    if (isVoxel) {
+                        bindVoxelTex(VoxelTextureSet::kObsidian);
+                        drawMesh(meshes_.unitBox, trsBox(ox, 0.0f, oz, hw * 2.0f, 0.12f, hw * 2.0f), 9, 0xFFFFFFFF);
+                        if (state > 0.02f && state < 0.55f) {
+                            int wCol = (std::sin(worldTime * 20.0f) > 0.0f) ? static_cast<int>(0xFFFF6B1Au) : static_cast<int>(0xFFFFD43Bu);
+                            drawMesh(meshes_.unitBox, trsBox(ox, 0.12f, oz, hw * 1.3f, 0.16f, hw * 1.3f), 3, wCol);
+                        } else if (state >= 0.55f) {
+                            drawMesh(meshes_.unitBox, trsBox(ox, 0.10f, oz, hw * 1.1f, oh, hw * 1.1f), 3, 0xFFFF5A1F);
+                            drawMesh(meshes_.unitBox, trsBox(ox, 0.10f, oz, hw * 0.65f, oh * 0.94f, hw * 0.65f), 3, 0xFFFFD43B);
+                            for (int k = 0; k < 3; ++k) {
+                                float puffH = std::fmod(worldTime * 3.8f + k * 0.55f, oh);
+                                drawMesh(meshes_.unitBox, trsBox(ox, puffH + 0.12f, oz, 0.30f, 0.30f, 0.30f), 3, 0xFFFF9F1C);
+                            }
+                        } else {
+                            drawMesh(meshes_.unitBox, trsBox(ox, 0.11f, oz, hw * 1.1f, 0.04f, hw * 1.1f), 3, 0xFFAA2814);
                         }
-                        Mat4 baseRing = mul(Mat4::translate(ox, 0.06f, oz),
-                                        mul(Mat4::rotateX(90.0f), Mat4::scale(hw * 1.25f, hw * 1.25f, 0.22f)));
-                        drawMesh(meshes_.ringTorus, baseRing, 3, 0xFFFF4D5A);
+                        bindPrimaryPbrSlot(kCraftHullSlot);
                     } else {
-                        drawMesh(meshes_.cylinder, trsBox(ox, 0.055f, oz, hw * 1.15f, 0.02f, hw * 1.15f), 0, 0xFF151920);
+                        drawMesh(meshes_.cylinder, trsBox(ox, 0.0f, oz, hw * 2.1f, 0.06f, hw * 2.1f), 4, 0xFF2A323D);
+                        if (state > 0.02f && state < 0.55f) {
+                            float warn = 0.72f + 0.28f * std::sin(worldTime * 22.0f);
+                            Mat4 wRing = mul(Mat4::translate(ox, 0.05f, oz),
+                                         mul(Mat4::rotateX(90.0f), Mat4::scale(hw * 1.2f * warn, hw * 1.2f * warn, 0.18f)));
+                            drawMesh(meshes_.ringTorus, wRing, 3, 0xFFFF9F1C);
+                            float puffY = 0.10f + std::fmod(worldTime * 1.8f, 0.35f);
+                            drawMesh(meshes_.octaSphere, trsBox(ox, puffY, oz, 0.18f, 0.14f, 0.18f), 3, 0xAAFFE5A8);
+                        } else if (state >= 0.55f) {
+                            float jFlick = 0.90f + 0.18f * std::sin(worldTime * 34.0f + ox * 5.0f);
+                            drawMesh(meshes_.cylinder, trsBox(ox, 0.04f, oz, hw * 1.35f * jFlick, oh, hw * 1.35f * jFlick), 3, 0xCCE0F7FF);
+                            drawMesh(meshes_.cylinder, trsBox(ox, 0.04f, oz, hw * 0.85f, oh * 0.92f, hw * 0.85f), 3, 0xFFFFFFFF);
+                            for (int k = 0; k < 3; ++k) {
+                                float puffH = std::fmod(worldTime * 3.8f + k * 0.55f, oh);
+                                float ps = 0.28f + (puffH / oh) * 0.32f;
+                                drawMesh(meshes_.octaSphere, trsBox(ox, puffH + 0.15f, oz, ps, ps * 0.85f, ps), 3, 0xBBFFFFFF);
+                            }
+                            Mat4 baseRing = mul(Mat4::translate(ox, 0.06f, oz),
+                                            mul(Mat4::rotateX(90.0f), Mat4::scale(hw * 1.25f, hw * 1.25f, 0.22f)));
+                            drawMesh(meshes_.ringTorus, baseRing, 3, 0xFFFF4D5A);
+                        } else {
+                            drawMesh(meshes_.cylinder, trsBox(ox, 0.055f, oz, hw * 1.15f, 0.02f, hw * 1.15f), 0, 0xFF151920);
+                        }
                     }
                 } else if (kind == 8) {
                     // CONTAINER_STACK: Massive photorealistic corrugated harbor cargo stack
@@ -722,7 +801,7 @@ public:
                     }
                     drawObsMesh(meshes_.unitBox, trsBox(ox, oh - 0.12f, oz + 0.05f, hw * 1.90f, 0.05f, 0.04f), 3, 0xFFFFD43B);
                 } else if (kind == 11) {
-                    // COLLAPSED_RUBBLE: Snapped upper skyscraper trunk swinging down across all 3 lanes & flattening to jumpable 0.46m!
+                    // COLLAPSED_RUBBLE: Snapped upper building / voxel tower trunk swinging down across all 3 lanes & flattening to jumpable 0.46m!
                     float prog = extra;
                     if (prog < -0.5f) continue; // Still shuddering upright on the building during Phase 1!
                     float fromSide = (extra2 < 0.0f) ? -1.0f : 1.0f;
@@ -730,8 +809,12 @@ public:
                     float flatT = std::clamp((pClamped - 0.68f) / 0.32f, 0.0f, 1.0f);
                     flatT = flatT * flatT * (3.0f - 2.0f * flatT);
 
-                    bindPrimaryPbrSlot(cityTexSlot);
-                    int mCol = (colorVar == 0) ? palette[6] : palette[7];
+                    if (isVoxel) {
+                        bindVoxelTex((colorVar == 0) ? VoxelTextureSet::kStoneBrick : VoxelTextureSet::kCottageWall);
+                    } else {
+                        bindPrimaryPbrSlot(cityTexSlot);
+                    }
+                    int mCol = isVoxel ? static_cast<int>(0xFFFFFFFFu) : ((colorVar == 0) ? palette[6] : palette[7]);
 
                     float pivotX = fromSide * 1.42f;
                     float pivotY = (1.0f - std::clamp(pClamped * 1.15f, 0.0f, 1.0f)) * 0.95f;
@@ -740,63 +823,139 @@ public:
                     float trunkLen = 2.86f;
                     float localCx = fromSide * (thick * 0.5f);
 
-                    // Ground shadow growing across the avenue as the building falls flat
                     float shW = 1.2f + pClamped * 2.1f;
                     drawMesh(meshes_.octaSphere, trsBox(ox, 0.015f, oz, shW * shadowScale, 0.01f, od * 1.18f * shadowScale), 3, 0x77000000);
 
                     Mat4 hingeM = mul(Mat4::translate(pivotX, pivotY, oz), Mat4::rotateZ(rotDeg));
-                    // Main fractured photorealistic facade skyscraper trunk
                     Mat4 trunkM = mul(hingeM, mul(Mat4::translate(localCx, trunkLen * 0.5f, 0.0f), Mat4::scale(thick, trunkLen, od * 0.92f)));
                     drawObsMesh(meshes_.unitBox, trunkM, 1, mCol);
 
-                    // Rooftop cornice cap at the far end of the toppled skyscraper
                     Mat4 roofM = mul(hingeM, mul(Mat4::translate(localCx, trunkLen, 0.0f), Mat4::scale(thick * 1.12f, 0.16f, od * 0.98f)));
-                    drawObsMesh(meshes_.unitBox, roofM, 0, palette[9]);
+                    drawObsMesh(meshes_.unitBox, roofM, 0, isVoxel ? static_cast<int>(0xFF8F6538u) : palette[9]);
 
-                    // Secondary fractured facade ledge / broken masonry slab layered across top
                     Mat4 slabM = mul(hingeM, mul(Mat4::translate(localCx * 1.08f, trunkLen * 0.45f, od * 0.10f),
                                               mul(Mat4::rotateY(10.0f), Mat4::scale(thick * 0.88f, trunkLen * 0.52f, od * 0.62f))));
-                    drawObsMesh(meshes_.unitBox, slabM, 1, palette[8]);
+                    drawObsMesh(meshes_.unitBox, slabM, 1, isVoxel ? static_cast<int>(0xFFDDDDDDu) : palette[8]);
 
-                    // Twisted steel rebar girders poking from the snapped break line
-                    for (float rz : {-0.48f, 0.0f, 0.48f}) {
-                        Mat4 barM = mul(hingeM, mul(Mat4::translate(localCx, -0.05f, rz),
-                                                 mul(Mat4::rotateX(rz * 24.0f), Mat4::scale(0.06f, 0.55f, 0.06f))));
-                        drawObsMesh(meshes_.unitBox, barM, 0, 0xFF2B3440);
+                    if (!isVoxel) {
+                        for (float rz : {-0.48f, 0.0f, 0.48f}) {
+                            Mat4 barM = mul(hingeM, mul(Mat4::translate(localCx, -0.05f, rz),
+                                                     mul(Mat4::rotateX(rz * 24.0f), Mat4::scale(0.06f, 0.55f, 0.06f))));
+                            drawObsMesh(meshes_.unitBox, barM, 0, 0xFF2B3440);
+                        }
                     }
 
-                    // Crisp amber jump-over edge strip once the fallen structure is low enough to vault
                     if (pClamped > 0.72f) {
                         drawObsMesh(meshes_.unitBox, trsBox(0.0f, 0.05f, oz + od * 0.50f, 2.75f, 0.09f, 0.08f), 3, 0xFFFFB703);
                     }
                     bindPrimaryPbrSlot(kCraftHullSlot);
+                } else if (kind == 12) {
+                    // MINECART: Chunky iron ore cart with blocky wheels & glowing emerald/gold ore cargo!
+                    float w = hw * 2.0f;
+                    drawMesh(meshes_.unitBox, trsBox(ox, 0.015f, oz, w * 1.05f * shadowScale, 0.01f, od * 1.02f * shadowScale), 3, 0x66000000);
+                    // Wooden rail ties beneath cart
+                    if (!tumbling && isVoxel) {
+                        bindVoxelTex(VoxelTextureSet::kPlanks);
+                        for (float tz : {-0.55f, 0.0f, 0.55f}) {
+                            drawMesh(meshes_.unitBox, trsBox(ox, 0.01f, oz + tz, w * 1.15f, 0.04f, 0.14f), 9, 0xFFFFFFFF);
+                        }
+                    }
+                    // Iron cart hull & dark interior rim
+                    drawObsMesh(meshes_.unitBox, trsBox(ox, 0.16f, oz, w, oh * 0.68f, od * 0.88f), 0, 0xFF6B7380);
+                    drawObsMesh(meshes_.unitBox, trsBox(ox, 0.16f + oh * 0.64f, oz, w * 1.06f, 0.10f, od * 0.92f), 0, 0xFF47505C);
+                    // 4 chunky iron block wheels
+                    for (float wx : {-hw * 0.86f, hw * 0.86f}) {
+                        for (float wz : {-od * 0.30f, od * 0.30f}) {
+                            drawObsMesh(meshes_.unitBox, trsBox(ox + wx, 0.02f, oz + wz, 0.10f, 0.22f, 0.22f), 0, 0xFF28303B);
+                        }
+                    }
+                    // Glowing emerald / gold / ruby ore cubes piled inside the cart!
+                    int oreCol = (colorVar == 0) ? static_cast<int>(0xFF22E58Au)
+                               : (colorVar == 1) ? static_cast<int>(0xFFFFD43Bu)
+                                                 : static_cast<int>(0xFF38BDF8u);
+                    drawObsMesh(meshes_.unitBox, trsBox(ox - 0.10f, oh * 0.68f, oz - 0.14f, 0.28f, 0.28f, 0.28f), 3, oreCol);
+                    drawObsMesh(meshes_.unitBox, trsBox(ox + 0.12f, oh * 0.66f, oz + 0.16f, 0.24f, 0.24f, 0.24f), 3, oreCol);
+                    if (isVoxel) bindPrimaryPbrSlot(kCraftHullSlot);
+                } else if (kind == 13) {
+                    // TNT_STACK: 16x16 pixel explosive crate with pulsing warning fuse!
+                    float w = hw * 2.0f;
+                    drawMesh(meshes_.unitBox, trsBox(ox, 0.015f, oz, w * 1.08f * shadowScale, 0.01f, od * 1.08f * shadowScale), 3, 0x66000000);
+                    float blink = std::sin(worldTime * 11.0f + oz * 0.7f);
+                    int tint = (blink > 0.78f) ? static_cast<int>(0xFFFFFFFFu) : static_cast<int>(0xFFF4EFEAu);
+                    if (isVoxel) {
+                        bindVoxelTex(VoxelTextureSet::kTnt);
+                        drawObsMesh(meshes_.unitBox, trsBox(ox, 0.0f, oz, w, oh, od), 9, tint);
+                    } else {
+                        drawObsMesh(meshes_.unitBox, trsBox(ox, 0.0f, oz, w, oh, od), 0, 0xFFDF3830);
+                    }
+                    // Sparking fuse block on top
+                    int fuseCol = (blink > 0.0f) ? static_cast<int>(0xFFFFD43Bu) : static_cast<int>(0xFFFF4D2Au);
+                    drawObsMesh(meshes_.unitBox, trsBox(ox, oh, oz, 0.14f, 0.16f, 0.14f), 3, fuseCol);
+                    if (isVoxel) bindPrimaryPbrSlot(kCraftHullSlot);
+                } else if (kind == 14) {
+                    // VOXEL_FENCE: Low chunky oak-plank & cobblestone fence barrier -> Hover-Jump over!
+                    if (isVoxel) bindVoxelTex((colorVar == 0) ? VoxelTextureSet::kPlanks : VoxelTextureSet::kStoneBrick);
+                    int mat = isVoxel ? 9 : 0;
+                    int col = isVoxel ? static_cast<int>(0xFFFFFFFFu) : static_cast<int>(0xFFC6955Au);
+                    int nPosts = (hw > 0.72f) ? 4 : 3;
+                    for (int k = 0; k < nPosts; ++k) {
+                        float frac = static_cast<float>(k) / static_cast<float>(nPosts - 1);
+                        float px = (ox - hw + 0.10f) + frac * (hw * 2.0f - 0.20f);
+                        drawObsMesh(meshes_.unitBox, trsBox(px, 0.0f, oz, 0.18f, oh, 0.18f), mat, col);
+                    }
+                    drawObsMesh(meshes_.unitBox, trsBox(ox, oh * 0.25f, oz, hw * 2.0f, 0.12f, 0.12f), mat, col);
+                    drawObsMesh(meshes_.unitBox, trsBox(ox, oh * 0.65f, oz, hw * 2.0f, 0.12f, 0.12f), mat, col);
+                    // Glowing pixel torches on left & right end posts
+                    drawObsMesh(meshes_.unitBox, trsBox(ox - hw + 0.10f, oh, oz, 0.12f, 0.14f, 0.12f), 3, 0xFFFFB703);
+                    drawObsMesh(meshes_.unitBox, trsBox(ox + hw - 0.10f, oh, oz, 0.12f, 0.14f, 0.12f), 3, 0xFFFFB703);
+                    if (isVoxel) bindPrimaryPbrSlot(kCraftHullSlot);
                 } else {
-                    drawObsMesh(meshes_.unitBox, trsBox(ox - hw + 0.05f, 0.0f, oz, 0.10f, oh, 0.14f), 0, palette[21]);
-                    drawObsMesh(meshes_.unitBox, trsBox(ox + hw - 0.05f, 0.0f, oz, 0.10f, oh, 0.14f), 0, palette[21]);
-                    drawObsMesh(meshes_.unitBox, trsBox(ox, bottomClear, oz, hw * 2.0f, oh - bottomClear, od * 0.75f), 0, palette[12]);
-                    drawObsMesh(meshes_.unitBox, trsBox(ox, bottomClear, oz + od * 0.39f, hw * 1.92f, 0.075f, 0.04f), 3, 0xFFFFD43B);
+                    if (isVoxel) {
+                        // Voxel Stone & Timber Overhead Bridge Arch -> Aero-Skim under!
+                        bindVoxelTex(VoxelTextureSet::kStoneBrick);
+                        drawObsMesh(meshes_.unitBox, trsBox(ox - hw + 0.08f, 0.0f, oz, 0.20f, oh, 0.24f), 9, 0xFFFFFFFF);
+                        drawObsMesh(meshes_.unitBox, trsBox(ox + hw - 0.08f, 0.0f, oz, 0.20f, oh, 0.24f), 9, 0xFFFFFFFF);
+                        bindVoxelTex(VoxelTextureSet::kPlanks);
+                        drawObsMesh(meshes_.unitBox, trsBox(ox, bottomClear, oz, hw * 2.06f, oh - bottomClear, od * 0.85f), 9, 0xFFFFFFFF);
+                        drawObsMesh(meshes_.unitBox, trsBox(ox, bottomClear, oz + od * 0.44f, hw * 1.96f, 0.09f, 0.06f), 3, 0xFFFFD43B);
+                        bindPrimaryPbrSlot(kCraftHullSlot);
+                    } else {
+                        drawObsMesh(meshes_.unitBox, trsBox(ox - hw + 0.05f, 0.0f, oz, 0.10f, oh, 0.14f), 0, palette[21]);
+                        drawObsMesh(meshes_.unitBox, trsBox(ox + hw - 0.05f, 0.0f, oz, 0.10f, oh, 0.14f), 0, palette[21]);
+                        drawObsMesh(meshes_.unitBox, trsBox(ox, bottomClear, oz, hw * 2.0f, oh - bottomClear, od * 0.75f), 0, palette[12]);
+                        drawObsMesh(meshes_.unitBox, trsBox(ox, bottomClear, oz + od * 0.39f, hw * 1.92f, 0.075f, 0.04f), 3, 0xFFFFD43B);
+                    }
                 }
             }
             obsXform_ = Mat4::identity();
 
-            // 8c. Floating 3D Golden Aerial Sky-Rings
+            // 8c. Floating 3D Golden Aerial Sky-Rings (Square Voxel Halo Frames in Block Universe!)
             for (int i = 0; i < ringCount; ++i) {
                 const float* rg = rings + i * 5;
                 float rx = rg[0], ry = rg[1], rz = rg[2], rad = rg[3], phase = rg[4];
                 if (rz < 0.2f || rz > 84.0f) continue;
                 float bob = std::sin(worldTime * 3.8f + phase) * 0.08f;
                 float glZ = -rz;
-                Mat4 outerM = mul(Mat4::translate(rx, ry + bob, glZ),
-                              mul(Mat4::rotateZ(worldTime * 70.0f + phase * 57.0f),
-                                  Mat4::scale(rad, rad, rad * 0.80f)));
-                drawMesh(meshes_.ringTorus, outerM, 5, 0xFFFFD43B);
-                Mat4 innerM = mul(Mat4::translate(rx, ry + bob, glZ),
-                              mul(Mat4::rotateZ(-worldTime * 110.0f + phase * 57.0f),
-                                  Mat4::scale(rad * 0.86f, rad * 0.86f, rad * 0.55f)));
-                drawMesh(meshes_.ringTorus, innerM, 3, 0xFFFFF3B0);
+                if (isVoxel) {
+                    Mat4 frameBase = mul(Mat4::translate(rx, ry + bob, glZ), Mat4::rotateZ(worldTime * 65.0f + phase * 57.0f));
+                    float s = rad * 1.75f, th = 0.13f;
+                    drawMesh(meshes_.unitBox, mul(frameBase, mul(Mat4::translate(0.0f, rad, 0.0f), Mat4::scale(s, th, th))), 3, 0xFFFFD43B);
+                    drawMesh(meshes_.unitBox, mul(frameBase, mul(Mat4::translate(0.0f, -rad, 0.0f), Mat4::scale(s, th, th))), 3, 0xFFFFD43B);
+                    drawMesh(meshes_.unitBox, mul(frameBase, mul(Mat4::translate(-rad, 0.0f, 0.0f), Mat4::scale(th, s, th))), 3, 0xFFFFF3B0);
+                    drawMesh(meshes_.unitBox, mul(frameBase, mul(Mat4::translate(rad, 0.0f, 0.0f), Mat4::scale(th, s, th))), 3, 0xFFFFF3B0);
+                } else {
+                    Mat4 outerM = mul(Mat4::translate(rx, ry + bob, glZ),
+                                  mul(Mat4::rotateZ(worldTime * 70.0f + phase * 57.0f),
+                                      Mat4::scale(rad, rad, rad * 0.80f)));
+                    drawMesh(meshes_.ringTorus, outerM, 5, 0xFFFFD43B);
+                    Mat4 innerM = mul(Mat4::translate(rx, ry + bob, glZ),
+                                  mul(Mat4::rotateZ(-worldTime * 110.0f + phase * 57.0f),
+                                      Mat4::scale(rad * 0.86f, rad * 0.86f, rad * 0.55f)));
+                    drawMesh(meshes_.ringTorus, innerM, 3, 0xFFFFF3B0);
+                }
             }
 
-            // 9. Spinning 3D Metallic Gold Coins
+            // 9. Spinning Coins (Metallic Gold Coins on Earth / Glowing 3D Pixel Emerald Cubes in Block Universe!)
             float coinSpin = worldTime * 195.0f;
             for (int i = 0; i < cCount; ++i) {
                 const float* c = coins + i * 5;
@@ -804,12 +963,20 @@ public:
                 if (cz < 0.2f || cz > 76.0f) continue;
                 float bob = std::sin(worldTime * 4.5f + phase) * 0.06f;
                 float s = (val > 1.5f) ? 0.35f : 0.27f;
-                Mat4 m = mul(Mat4::translate(cx, cy + bob, -cz),
-                         mul(Mat4::rotateY(coinSpin + phase * 57.0f), Mat4::scale(s, s, s)));
-                drawMesh(meshes_.coinDisc, m, 5, 0xFFFFD43B);
+                if (isVoxel) {
+                    Mat4 m = mul(Mat4::translate(cx, cy + bob, -cz),
+                             mul(Mat4::rotateY(coinSpin + phase * 57.0f),
+                             mul(Mat4::rotateX(22.0f), Mat4::scale(s * 0.85f, s * 1.10f, s * 0.85f))));
+                    int gemCol = (val > 1.5f) ? static_cast<int>(0xFF38BDF8u) : static_cast<int>(0xFF22E58Au);
+                    drawMesh(meshes_.unitBox, m, 3, gemCol);
+                } else {
+                    Mat4 m = mul(Mat4::translate(cx, cy + bob, -cz),
+                             mul(Mat4::rotateY(coinSpin + phase * 57.0f), Mat4::scale(s, s, s)));
+                    drawMesh(meshes_.coinDisc, m, 5, 0xFFFFD43B);
+                }
             }
 
-            // 10. 3D Glowing Power-Up Orbs
+            // 10. 3D Glowing Power-Up Orbs (Enchanted Floating Cubes in Block Universe!)
             const uint32_t puCols[5] = {0xFFE63946u, 0xFF2EC4B6u, 0xFF3A86FFu, 0xFF38BDF8u, 0xFFFF9F1Cu};
             for (int i = 0; i < puCount; ++i) {
                 const float* pu = powerUps + i * 5;
@@ -818,15 +985,16 @@ public:
                 if (pz < 0.2f || pz > 76.0f) continue;
                 float bob = std::sin(worldTime * 4.2f + phase) * 0.09f;
                 Mat4 m = mul(Mat4::translate(px, py + bob, -pz),
-                         mul(Mat4::rotateY(worldTime * 130.0f), Mat4::scale(0.44f, 0.44f, 0.44f)));
-                drawMesh(meshes_.octaSphere, m, 3, static_cast<int>(puCols[type]));
+                         mul(Mat4::rotateY(worldTime * 130.0f),
+                         mul(Mat4::rotateX(isVoxel ? 35.0f : 0.0f), Mat4::scale(0.42f, 0.42f, 0.42f))));
+                drawMesh(isVoxel ? meshes_.unitBox : meshes_.octaSphere, m, 3, static_cast<int>(puCols[type]));
             }
 
             // 11. 3D Golden Cargo Drone
             if (droneActive > 0) {
                 float dz = -droneZ;
                 drawMesh(meshes_.unitBox, trsBox(droneX, droneY, dz, 0.58f, 0.22f, 0.44f), 4, 0xFFFFC300);
-                drawMesh(meshes_.octaSphere, trsBox(droneX, droneY - 0.08f, dz, 0.28f, 0.14f, 0.28f), 3, 0xFFFFF3B0);
+                drawMesh(isVoxel ? meshes_.unitBox : meshes_.octaSphere, trsBox(droneX, droneY - 0.08f, dz, 0.28f, 0.14f, 0.28f), 3, 0xFFFFF3B0);
                 for (float rx : {-0.44f, 0.44f}) {
                     Mat4 rm = mul(Mat4::translate(droneX + rx, droneY + 0.19f, dz),
                               mul(Mat4::rotateY(worldTime * 780.0f), Mat4::scale(0.36f, 0.03f, 0.08f)));
@@ -867,6 +1035,12 @@ public:
                 }
             }
 
+            // 13a. Monumental Swirling Obsidian Dimension Portal (Multiverse Rift!)
+            if (portalZ > -1.5f && portalZ < 86.0f) {
+                drawDimensionPortal(portalZ, portalTargetUni, worldTime);
+                bindPrimaryPbrSlot(kCraftHullSlot);
+            }
+
             // 13b. Reactive 3D Displaced Flood Water Pass (with Kelvin V-wake, repulsor crater & splash shockwave rings!)
             if (floodLevel > 0.01f && floodProg_ != 0) {
                 drawReactiveFloodSurface(
@@ -878,7 +1052,8 @@ public:
                     (isSliding > 0 && crashActive == 0) ? 1.0f : 0.0f,
                     (hasTurbo > 0) ? 0xFFFF9F1C : thrusterHex,
                     palette[2],
-                    zoneCurrent, zoneNext, -zoneTransZ
+                    zoneCurrent, zoneNext, -zoneTransZ,
+                    isVoxel
                 );
             }
 
@@ -893,13 +1068,14 @@ public:
             }
         }
 
-        // 15. Native C++ 600-Particle Physics + 96 Rigid-Body 3D Debris Chunks + Rain
-        drawNativeParticlesAndRain(hangarActive > 0 ? 0.0f : rainIntensity, worldTime, quality);
+        // 15. Native C++ 600-Particle Physics (3D Cubes in Block Universe!) + 96 Rigid-Body Debris Chunks + Rain
+        drawNativeParticlesAndRain(hangarActive > 0 ? 0.0f : rainIntensity, worldTime, quality, isVoxel);
 
-        // 16. Multi-Pass HDR Bloom + ACES Filmic Composite + Speed Chromatic Warp
+        // 16. Multi-Pass HDR Bloom + ACES Filmic Composite + Speed/Portal Chromatic Warp
         if (useBloomPipeline) {
             float speedWarp = (hangarActive > 0 || crashActive > 0) ? 0.0f : ((hasTurbo > 0) ? 0.95f : (speedNorm * 0.35f));
-            float bloomStr = (hangarActive > 0) ? 0.48f : ((quality == 2) ? (0.56f + blackout * 0.36f) : 0.34f);
+            speedWarp = std::max(speedWarp, portalWarp * 0.92f);
+            float bloomStr = (hangarActive > 0) ? 0.48f : ((quality == 2) ? (0.56f + blackout * 0.36f + portalWarp * 0.35f) : 0.34f);
             runPostProcessingPass(bloomStr, speedWarp, flashColor, hangarActive > 0 ? 0.0f : flashAlpha, quality == 2);
         }
     }
@@ -931,6 +1107,7 @@ private:
     Mat4 bldgXform_ = Mat4::identity();
     bool applyBldgXform_ = false;
     NativeMeshLibrary meshes_;
+    VoxelTextureSet voxelTex_;
     NativeParticleSystem particles_;
     NativeDebrisSystem debris_;
 
@@ -941,7 +1118,7 @@ private:
     SplashRing splashRings_[4] = {};
     int splashCursor_ = 0;
 
-    GLint uSkyTop_, uSkyMid_, uSkyHorizon_, uSunColor_, uSunPos_, uAspect_, uSkyRain_, uSkyBlackout_, uSkyTime_;
+    GLint uSkyTop_, uSkyMid_, uSkyHorizon_, uSunColor_, uSunPos_, uAspect_, uSkyRain_, uSkyBlackout_, uSkyTime_, uSkyVoxelMode_;
     GLint uMvp_, uModel_, uTintColor_, uMatType_, uUseTextures_;
     GLint uAlbedoTex_, uNormalTex_, uPbrTex_, uSideAlbedoTex_, uSideNormalTex_, uSidePbrTex_;
     GLint uGrassAlbedoTex_, uGrassNormalTex_, uGrassPbrTex_;
@@ -949,9 +1126,9 @@ private:
     GLint uCamPos_, uSunDir_, uFogColor_, uFogDensity_;
     GLint uRoadScroll_, uRain_, uBlackout_, uFloodLevel_, uEarthquake_, uPlayerPos_, uThrusterColor_;
     GLint uWinLit_, uAsphalt_, uSidewalk_, uCurb_, uLane_;
-    GLint uZoneCurrent_, uZoneNext_, uZoneSplitZ_, uWorldTime_;
+    GLint uZoneCurrent_, uZoneNext_, uZoneSplitZ_, uWorldTime_, uVoxelMode_;
     GLint uFlVp_, uFlTime_, uFlRoadScroll_, uFlFloodLevel_, uFlRain_, uFlPlayerPos_, uFlPlayerSliding_;
-    GLint uFlWakeTrail_, uFlSplashRings_, uFlZoneCurrent_, uFlZoneNext_, uFlZoneSplitZ_;
+    GLint uFlWakeTrail_, uFlSplashRings_, uFlZoneCurrent_, uFlZoneNext_, uFlZoneSplitZ_, uFlVoxelMode_;
     GLint uFlWaterAlbedo_, uFlWaterNormal_, uFlWaterPbr_;
     GLint uFlCamPos_, uFlSunDir_, uFlFogColor_, uFlFogDensity_, uFlBlackout_, uFlThrusterColor_;
     GLint uExtractScene_, uBlurTex_, uBlurDir_;
@@ -967,7 +1144,8 @@ private:
         float worldTime, float roadScroll, float floodLevel, float rain, float blackout,
         float px, float py, float pGlZ, float sliding,
         int thrusterHex, int fogHex,
-        int zoneCurrent, int zoneNext, float zoneSplitGlZ
+        int zoneCurrent, int zoneNext, float zoneSplitGlZ,
+        bool isVoxel
     ) {
         glDepthMask(GL_FALSE);
         glUseProgram(floodProg_);
@@ -1001,11 +1179,17 @@ private:
         glUniform1i(uFlZoneCurrent_, zoneCurrent);
         glUniform1i(uFlZoneNext_, zoneNext);
         glUniform1f(uFlZoneSplitZ_, zoneSplitGlZ);
+        glUniform1f(uFlVoxelMode_, isVoxel ? 1.0f : 0.0f);
 
         glUniform1i(uFlWaterAlbedo_, 9);
         glUniform1i(uFlWaterNormal_, 10);
         glUniform1i(uFlWaterPbr_, 11);
-        bindQuaternaryPbrSlot(kWaterSlot);
+        if (isVoxel && voxelTex_.ready) {
+            glActiveTexture(GL_TEXTURE9);
+            glBindTexture(GL_TEXTURE_2D, voxelTex_.tex[VoxelTextureSet::kWater]);
+        } else {
+            bindQuaternaryPbrSlot(kWaterSlot);
+        }
 
         glUniform3f(uFlCamPos_, camX, camY, camZ);
         glUniform3f(uFlSunDir_, 0.48f, 0.78f, 0.38f);
@@ -1030,6 +1214,7 @@ private:
         uSkyRain_ = glGetUniformLocation(skyProg_, "uRain");
         uSkyBlackout_ = glGetUniformLocation(skyProg_, "uBlackout");
         uSkyTime_ = glGetUniformLocation(skyProg_, "uTime");
+        uSkyVoxelMode_ = glGetUniformLocation(skyProg_, "uVoxelMode");
 
         uMvp_ = glGetUniformLocation(worldProg_, "uMvp");
         uModel_ = glGetUniformLocation(worldProg_, "uModel");
@@ -1069,6 +1254,7 @@ private:
         uZoneNext_ = glGetUniformLocation(worldProg_, "uZoneNext");
         uZoneSplitZ_ = glGetUniformLocation(worldProg_, "uZoneSplitZ");
         uWorldTime_ = glGetUniformLocation(worldProg_, "uTime");
+        uVoxelMode_ = glGetUniformLocation(worldProg_, "uVoxelMode");
 
         uFlVp_ = glGetUniformLocation(floodProg_, "uVp");
         uFlTime_ = glGetUniformLocation(floodProg_, "uTime");
@@ -1082,6 +1268,7 @@ private:
         uFlZoneCurrent_ = glGetUniformLocation(floodProg_, "uZoneCurrent");
         uFlZoneNext_ = glGetUniformLocation(floodProg_, "uZoneNext");
         uFlZoneSplitZ_ = glGetUniformLocation(floodProg_, "uZoneSplitZ");
+        uFlVoxelMode_ = glGetUniformLocation(floodProg_, "uVoxelMode");
         uFlWaterAlbedo_ = glGetUniformLocation(floodProg_, "uWaterAlbedoTex");
         uFlWaterNormal_ = glGetUniformLocation(floodProg_, "uWaterNormalTex");
         uFlWaterPbr_ = glGetUniformLocation(floodProg_, "uWaterPbrTex");
@@ -1100,6 +1287,24 @@ private:
         uCompBloomStr_ = glGetUniformLocation(compositeProg_, "uBloomStrength");
         uCompSpeedWarp_ = glGetUniformLocation(compositeProg_, "uSpeedWarp");
         uCompFlash_ = glGetUniformLocation(compositeProg_, "uFlashColor");
+    }
+
+    void bindVoxelTex(int voxelIdx) {
+        if (!voxelTex_.ready || voxelIdx < 0 || voxelIdx >= VoxelTextureSet::kCount) return;
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, voxelTex_.tex[voxelIdx]);
+    }
+
+    void bindVoxelRoadTextures() {
+        if (!voxelTex_.ready) return;
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, voxelTex_.tex[VoxelTextureSet::kCobble]);
+        glActiveTexture(GL_TEXTURE3);
+        glBindTexture(GL_TEXTURE_2D, voxelTex_.tex[VoxelTextureSet::kStoneBrick]);
+        glActiveTexture(GL_TEXTURE6);
+        glBindTexture(GL_TEXTURE_2D, voxelTex_.tex[VoxelTextureSet::kGrassTop]);
+        glActiveTexture(GL_TEXTURE9);
+        glBindTexture(GL_TEXTURE_2D, voxelTex_.tex[VoxelTextureSet::kWater]);
     }
 
     void bindPrimaryPbrSlot(int slot) {
@@ -1212,7 +1417,7 @@ private:
         glDrawArrays(GL_TRIANGLES, 0, 6);
     }
 
-    void drawSkyDome(const int* pal, float playerX, float rain, float blackout, float time) {
+    void drawSkyDome(const int* pal, float playerX, float rain, float blackout, float time, float voxelMode) {
         glDepthMask(GL_FALSE);
         glUseProgram(skyProg_);
         setUniformColor3(uSkyTop_, pal[0]);
@@ -1224,6 +1429,7 @@ private:
         glUniform1f(uSkyRain_, rain);
         glUniform1f(uSkyBlackout_, blackout);
         glUniform1f(uSkyTime_, time);
+        glUniform1f(uSkyVoxelMode_, voxelMode);
         drawFullscreenQuad();
         glDepthMask(GL_TRUE);
     }
@@ -1779,8 +1985,235 @@ private:
         }
     }
 
-    void drawNativeParticlesAndRain(float rain, float time, int quality) {
-        // 3D Rigid-Body Tumbling Debris Chunks (detached wings, armor plates, shattered panels)
+    void drawDimensionPortal(float portalZ, int targetUni, float time) {
+        float glZ = -portalZ;
+        int vortexCol = (targetUni == 1) ? static_cast<int>(0xFFA855F7u) : static_cast<int>(0xFF38BDF8u);
+        int runeCol = (targetUni == 1) ? static_cast<int>(0xFFD946EFu) : static_cast<int>(0xFF7DD3FCu);
+
+        // Chunky Obsidian-block monumental portal frame (5x6 voxel blocks!)
+        if (voxelTex_.ready) bindVoxelTex(VoxelTextureSet::kObsidian);
+        int frameMat = voxelTex_.ready ? 9 : 0;
+        int frameCol = voxelTex_.ready ? static_cast<int>(0xFFFFFFFFu) : static_cast<int>(0xFF1F1633u);
+
+        // Left & right stacked obsidian pillars
+        for (int s : {-1, 1}) {
+            float px = static_cast<float>(s) * 1.24f;
+            for (int row = 0; row < 6; ++row) {
+                float py = static_cast<float>(row) * 0.56f;
+                drawMesh(meshes_.unitBox, trsBox(px, py, glZ, 0.50f, 0.54f, 0.54f), frameMat, frameCol);
+            }
+            // Glowing corner rune crystals pulsing at base & crown
+            float pulse = 0.88f + 0.14f * std::sin(time * 9.0f + s);
+            drawMesh(meshes_.unitBox, trsBox(px, 3.36f, glZ, 0.34f * pulse, 0.34f * pulse, 0.34f * pulse), 3, runeCol);
+            drawMesh(meshes_.unitBox, trsBox(px, 0.08f, glZ + 0.30f, 0.22f, 0.22f, 0.14f), 3, runeCol);
+        }
+        // Top obsidian lintel beam (5 blocks across)
+        for (int col = -2; col <= 2; ++col) {
+            drawMesh(meshes_.unitBox, trsBox(static_cast<float>(col) * 0.52f, 3.22f, glZ, 0.50f, 0.50f, 0.54f), frameMat, frameCol);
+        }
+        // Glowing threshold strip across the avenue floor
+        drawMesh(meshes_.unitBox, trsBox(0.0f, 0.03f, glZ, 2.28f, 0.07f, 0.34f), 3, runeCol);
+
+        // Swirling Luminous Portal Vortex Sheet filling the archway!
+        glDepthMask(GL_FALSE);
+        drawMesh(meshes_.unitBox, trsBox(0.0f, 0.08f, glZ, 2.02f, 3.12f, 0.10f), 10, vortexCol);
+        glDepthMask(GL_TRUE);
+    }
+
+    void drawVoxelSegment(
+        float bx, float bz, float bw, float bh, float bd,
+        int variant, int bZone, int arch, int quality, float time
+    ) {
+        float glZ = -bz;
+        float sideSign = (bx < 0.0f) ? -1.0f : 1.0f;
+
+        if (bZone == 1) {
+            // Voxel Wooden Trestle Bridge with Oak Plank guardrails & support posts
+            if (bx < 0.0f) {
+                bindVoxelTex(VoxelTextureSet::kPlanks);
+                for (float s : {-1.0f, 1.0f}) {
+                    drawMesh(meshes_.unitBox, trsBox(s * 1.32f, 0.0f, glZ, 0.24f, 0.28f, bd), 9, 0xFFFFFFFF);
+                    drawMesh(meshes_.unitBox, trsBox(s * 1.32f, 0.58f, glZ, 0.14f, 0.14f, bd), 9, 0xFFFFFFFF);
+                    if (quality >= 1) {
+                        bindVoxelTex(VoxelTextureSet::kBark);
+                        for (float oz : {-bd * 0.30f, bd * 0.30f}) {
+                            drawMesh(meshes_.unitBox, trsBox(s * 1.32f, 0.24f, glZ + oz, 0.16f, 0.42f, 0.16f), 9, 0xFFFFFFFF);
+                        }
+                        bindVoxelTex(VoxelTextureSet::kPlanks);
+                    }
+                }
+                if (arch == 0) {
+                    bindVoxelTex(VoxelTextureSet::kBark);
+                    drawMesh(meshes_.unitBox, trsBox(-1.52f, 0.0f, glZ, 0.44f, 5.2f, 0.44f), 9, 0xFFFFFFFF);
+                    drawMesh(meshes_.unitBox, trsBox(1.52f, 0.0f, glZ, 0.44f, 5.2f, 0.44f), 9, 0xFFFFFFFF);
+                    bindVoxelTex(VoxelTextureSet::kPlanks);
+                    drawMesh(meshes_.unitBox, trsBox(0.0f, 4.75f, glZ, 3.45f, 0.46f, 0.46f), 9, 0xFFFFFFFF);
+                    drawMesh(meshes_.unitBox, trsBox(0.0f, 4.62f, glZ + 0.26f, 0.34f, 0.34f, 0.16f), 3, 0xFFFFD43B);
+                }
+            }
+            return;
+        }
+
+        if (bZone == 2) {
+            // Voxel Underground Mineshaft Tunnel (Ore Stone walls, Oak Beams, Glowing Wall Torches!)
+            float wallD = std::max(bd, 5.65f);
+            if (bx < 0.0f) {
+                bindVoxelTex(VoxelTextureSet::kOreStone);
+                drawMesh(meshes_.unitBox, trsBox(-1.88f, 0.0f, glZ, 0.64f, 4.55f, wallD), 9, 0xFFFFFFFF);
+                drawMesh(meshes_.unitBox, trsBox(1.88f, 0.0f, glZ, 0.64f, 4.55f, wallD), 9, 0xFFFFFFFF);
+                bindVoxelTex(VoxelTextureSet::kStoneBrick);
+                drawMesh(meshes_.unitBox, trsBox(0.0f, 4.46f, glZ, 4.35f, 0.46f, wallD), 9, 0xFFFFFFFF);
+                bindVoxelTex(VoxelTextureSet::kBark);
+                drawMesh(meshes_.unitBox, trsBox(-1.50f, 0.0f, glZ, 0.24f, 4.40f, 0.36f), 9, 0xFFFFFFFF);
+                drawMesh(meshes_.unitBox, trsBox(1.50f, 0.0f, glZ, 0.24f, 4.40f, 0.36f), 9, 0xFFFFFFFF);
+                drawMesh(meshes_.unitBox, trsBox(0.0f, 4.24f, glZ, 3.24f, 0.28f, 0.36f), 9, 0xFFFFFFFF);
+                // Glowing pixel mine torches along both walls
+                int tCol = (std::sin(time * 14.0f + bz) > 0.0f) ? static_cast<int>(0xFFFFD43Bu) : static_cast<int>(0xFFFF8C1Au);
+                drawMesh(meshes_.unitBox, trsBox(-1.42f, 1.55f, glZ, 0.16f, 0.26f, 0.16f), 3, tCol);
+                drawMesh(meshes_.unitBox, trsBox(1.42f, 1.55f, glZ, 0.16f, 0.26f, 0.16f), 3, tCol);
+            }
+            return;
+        }
+
+        // 6 Iconic Original 16x16 Voxel Structures along both sides of the avenue!
+        int vArch = (arch + variant) % 6;
+        float vH = std::clamp(bh, 2.2f, 6.2f);
+        switch (vArch) {
+            case 0: {
+                // Timber-framed Voxel Village Cottage with stepped oak plank gable roof & chimney!
+                float cH = std::min(vH, 3.4f);
+                bindVoxelTex(VoxelTextureSet::kCobble);
+                drawMesh(meshes_.unitBox, trsBox(bx, 0.0f, glZ, bw, 0.65f, bd * 0.88f), 9, 0xFFFFFFFF);
+                bindVoxelTex(VoxelTextureSet::kCottageWall);
+                drawMesh(meshes_.unitBox, trsBox(bx, 0.65f, glZ, bw * 0.96f, cH - 0.65f, bd * 0.84f), 9, 0xFFFFFFFF);
+                // 3-tier stepped oak plank gable roof
+                bindVoxelTex(VoxelTextureSet::kPlanks);
+                drawMesh(meshes_.unitBox, trsBox(bx, cH, glZ, bw * 1.12f, 0.42f, bd * 0.94f), 9, 0xFFFFFFFF);
+                drawMesh(meshes_.unitBox, trsBox(bx, cH + 0.42f, glZ, bw * 0.80f, 0.42f, bd * 0.88f), 9, 0xFFFFFFFF);
+                drawMesh(meshes_.unitBox, trsBox(bx, cH + 0.84f, glZ, bw * 0.44f, 0.38f, bd * 0.82f), 9, 0xFFFFFFFF);
+                if (quality >= 1) {
+                    bindVoxelTex(VoxelTextureSet::kStoneBrick);
+                    drawMesh(meshes_.unitBox, trsBox(bx + sideSign * 0.32f, cH + 0.60f, glZ - 0.4f, 0.44f, 1.05f, 0.44f), 9, 0xFFFFFFFF);
+                }
+                break;
+            }
+            case 1: {
+                // Chunky Voxel Oak & Birch Forest Tree Cluster!
+                for (float oz : {-0.95f, 0.95f}) {
+                    float tx = bx + (oz > 0.0f ? sideSign * 0.35f : -sideSign * 0.15f);
+                    float th = (oz > 0.0f) ? 2.25f : 1.75f;
+                    bindVoxelTex(VoxelTextureSet::kBark);
+                    drawMesh(meshes_.unitBox, trsBox(tx, 0.0f, glZ + oz, 0.56f, th, 0.56f), 9, 0xFFFFFFFF);
+                    bindVoxelTex(VoxelTextureSet::kLeaves);
+                    drawMesh(meshes_.unitBox, trsBox(tx, th - 0.2f, glZ + oz, 1.95f, 1.05f, 1.95f), 9, 0xFFFFFFFF);
+                    drawMesh(meshes_.unitBox, trsBox(tx, th + 0.82f, glZ + oz, 1.25f, 0.72f, 1.25f), 9, 0xFFFFFFFF);
+                }
+                break;
+            }
+            case 2: {
+                // Medieval Stone Brick Voxel Watchtower with crenellated battlements & torches!
+                bindVoxelTex(VoxelTextureSet::kStoneBrick);
+                drawMesh(meshes_.unitBox, trsBox(bx, 0.0f, glZ, bw * 0.92f, vH, bd * 0.78f), 1, 0xFFFFFFFF);
+                drawMesh(meshes_.unitBox, trsBox(bx, vH, glZ, bw * 1.08f, 0.36f, bd * 0.88f), 9, 0xFFFFFFFF);
+                // 4 corner battlement merlons
+                for (float sx : {-bw * 0.40f, bw * 0.40f}) {
+                    for (float sz : {-bd * 0.32f, bd * 0.32f}) {
+                        drawMesh(meshes_.unitBox, trsBox(bx + sx, vH + 0.36f, glZ + sz, 0.38f, 0.42f, 0.38f), 9, 0xFFFFFFFF);
+                    }
+                }
+                // Glowing torch beacon on parapet
+                drawMesh(meshes_.unitBox, trsBox(bx - sideSign * (bw * 0.40f), vH + 0.80f, glZ, 0.22f, 0.28f, 0.22f), 3, 0xFFFFB703);
+                break;
+            }
+            case 3: {
+                // Stepped Grassy Voxel Cliff & Exposed Emerald Ore Vein!
+                bindVoxelTex(VoxelTextureSet::kOreStone);
+                drawMesh(meshes_.unitBox, trsBox(bx + sideSign * 0.25f, 0.0f, glZ, bw * 1.10f, 1.45f, bd * 0.92f), 9, 0xFFFFFFFF);
+                bindVoxelTex(VoxelTextureSet::kGrassSide);
+                drawMesh(meshes_.unitBox, trsBox(bx + sideSign * 0.45f, 1.45f, glZ, bw * 0.90f, 1.35f, bd * 0.84f), 9, 0xFFFFFFFF);
+                bindVoxelTex(VoxelTextureSet::kGrassTop);
+                drawMesh(meshes_.unitBox, trsBox(bx + sideSign * 0.45f, 2.78f, glZ, bw * 0.92f, 0.16f, bd * 0.86f), 9, 0xFFFFFFFF);
+                // Mini voxel pine perched on cliff
+                if (quality >= 1) {
+                    bindVoxelTex(VoxelTextureSet::kBark);
+                    drawMesh(meshes_.unitBox, trsBox(bx + sideSign * 0.42f, 2.90f, glZ, 0.38f, 1.15f, 0.38f), 9, 0xFFFFFFFF);
+                    bindVoxelTex(VoxelTextureSet::kLeaves);
+                    drawMesh(meshes_.unitBox, trsBox(bx + sideSign * 0.42f, 3.85f, glZ, 1.45f, 0.85f, 1.45f), 9, 0xFFFFFFFF);
+                    drawMesh(meshes_.unitBox, trsBox(bx + sideSign * 0.42f, 4.65f, glZ, 0.88f, 0.65f, 0.88f), 9, 0xFFFFFFFF);
+                }
+                break;
+            }
+            case 4: {
+                // Voxel Windmill Tower with slowly spinning 4-blade blocky wooden sails!
+                float mH = std::max(vH, 4.4f);
+                bindVoxelTex(VoxelTextureSet::kStoneBrick);
+                drawMesh(meshes_.unitBox, trsBox(bx, 0.0f, glZ, bw * 0.94f, 1.4f, bd * 0.72f), 9, 0xFFFFFFFF);
+                bindVoxelTex(VoxelTextureSet::kCottageWall);
+                drawMesh(meshes_.unitBox, trsBox(bx, 1.4f, glZ, bw * 0.78f, mH - 1.4f, bd * 0.64f), 9, 0xFFFFFFFF);
+                bindVoxelTex(VoxelTextureSet::kPlanks);
+                drawMesh(meshes_.unitBox, trsBox(bx, mH, glZ, bw * 0.88f, 0.44f, bd * 0.72f), 9, 0xFFFFFFFF);
+                if (quality >= 1 && bz > 4.0f && bz < 68.0f) {
+                    float hubZ = glZ + bd * 0.36f;
+                    Mat4 hub = mul(Mat4::translate(bx, mH - 0.55f, hubZ), Mat4::rotateZ(time * 28.0f + bz));
+                    drawMesh(meshes_.unitBox, mul(hub, Mat4::scale(2.85f, 0.24f, 0.10f)), 9, 0xFFF8F4EA);
+                    drawMesh(meshes_.unitBox, mul(hub, Mat4::scale(0.24f, 2.85f, 0.10f)), 9, 0xFFF8F4EA);
+                }
+                break;
+            }
+            default: {
+                // Voxel Blacksmith Forge & Striped Wool Market Stall!
+                bindVoxelTex(VoxelTextureSet::kCobble);
+                drawMesh(meshes_.unitBox, trsBox(bx, 0.0f, glZ, bw * 0.95f, 2.35f, bd * 0.86f), 9, 0xFFFFFFFF);
+                bindVoxelTex(VoxelTextureSet::kPlanks);
+                drawMesh(meshes_.unitBox, trsBox(bx, 2.35f, glZ, bw * 1.06f, 0.34f, bd * 0.92f), 9, 0xFFFFFFFF);
+                // Glowing molten forge furnace facing street
+                float faceX = bx - sideSign * (bw * 0.48f);
+                drawMesh(meshes_.unitBox, trsBox(faceX, 0.55f, glZ, 0.12f, 0.62f, 0.74f), 3, 0xFFFF6B1A);
+                // Red & white striped wool canopy blocks
+                for (int c = -1; c <= 1; ++c) {
+                    int wCol = (c == 0) ? static_cast<int>(0xFFF8FAFCu) : static_cast<int>(0xFFDF3830u);
+                    drawMesh(meshes_.unitBox, trsBox(faceX - sideSign * 0.22f, 1.55f, glZ + c * 0.75f, 0.52f, 0.18f, 0.72f), 0, wCol);
+                }
+                break;
+            }
+        }
+    }
+
+    void drawVoxelLandmark(float time) {
+        float lz = -78.0f;
+        // Stepped Voxel Mountain Range on the horizon (grass-capped ore stone peaks!)
+        bindVoxelTex(VoxelTextureSet::kStoneBrick);
+        drawMesh(meshes_.unitBox, trsBox(-14.5f, 0.0f, lz - 2.0f, 12.0f, 8.5f, 10.0f), 1, 0xFFFFFFFF);
+        drawMesh(meshes_.unitBox, trsBox(-14.5f, 8.5f, lz - 2.0f, 7.5f, 5.2f, 7.0f), 1, 0xFFFFFFFF);
+        bindVoxelTex(VoxelTextureSet::kGrassTop);
+        drawMesh(meshes_.unitBox, trsBox(-14.5f, 13.7f, lz - 2.0f, 7.8f, 0.9f, 7.2f), 9, 0xFFFFFFFF);
+
+        // Grand Distant Voxel Fortress Citadel centered on the horizon
+        bindVoxelTex(VoxelTextureSet::kStoneBrick);
+        drawMesh(meshes_.unitBox, trsBox(2.2f, 0.0f, lz - 5.0f, 11.0f, 9.5f, 8.0f), 1, 0xFFFFFFFF);
+        drawMesh(meshes_.unitBox, trsBox(-2.2f, 9.5f, lz - 5.0f, 3.4f, 6.2f, 3.4f), 1, 0xFFFFFFFF);
+        drawMesh(meshes_.unitBox, trsBox(6.6f, 9.5f, lz - 5.0f, 3.4f, 6.2f, 3.4f), 1, 0xFFFFFFFF);
+        drawMesh(meshes_.unitBox, trsBox(2.2f, 9.5f, lz - 5.0f, 4.4f, 8.8f, 4.4f), 1, 0xFFFFFFFF);
+        drawMesh(meshes_.unitBox, trsBox(2.2f, 18.4f, lz - 5.0f, 1.4f, 1.6f, 1.4f), 3, 0xFFFFD43B);
+
+        // Iconic Floating Sky Island on the right with a voxel oak tree & cascading pixel waterfall!
+        float bob = std::sin(time * 1.4f) * 0.45f;
+        float ix = 16.5f, iy = 12.0f + bob;
+        bindVoxelTex(VoxelTextureSet::kGrassSide);
+        drawMesh(meshes_.unitBox, trsBox(ix, iy, lz + 2.0f, 8.2f, 2.4f, 6.2f), 9, 0xFFFFFFFF);
+        bindVoxelTex(VoxelTextureSet::kOreStone);
+        drawMesh(meshes_.unitBox, trsBox(ix, iy - 2.4f, lz + 2.0f, 5.2f, 2.4f, 4.2f), 9, 0xFFFFFFFF);
+        bindVoxelTex(VoxelTextureSet::kBark);
+        drawMesh(meshes_.unitBox, trsBox(ix + 1.5f, iy + 2.4f, lz + 2.0f, 1.1f, 3.2f, 1.1f), 9, 0xFFFFFFFF);
+        bindVoxelTex(VoxelTextureSet::kLeaves);
+        drawMesh(meshes_.unitBox, trsBox(ix + 1.5f, iy + 5.2f, lz + 2.0f, 4.2f, 2.4f, 4.2f), 9, 0xFFFFFFFF);
+        // Cascading glowing blue pixel waterfall pouring off the floating island!
+        bindVoxelTex(VoxelTextureSet::kWater);
+        drawMesh(meshes_.unitBox, trsBox(ix - 2.8f, 0.0f, lz + 2.8f, 1.6f, iy + 1.6f, 1.4f), 9, 0xFFE8FAFF);
+    }
+
+    void drawNativeParticlesAndRain(float rain, float time, int quality, bool isVoxel) {
+        // 3D Rigid-Body Tumbling Debris Chunks (detached wings, armor plates, shattered blocks)
         int maxChunks = (quality == 0) ? 32 : ((quality == 1) ? 64 : NativeDebrisSystem::kMaxChunks);
         int chunksDrawn = 0;
         for (const auto& c : debris_.pool) {
@@ -1798,27 +2231,31 @@ private:
 
         int maxDraw = (quality == 0) ? 120 : ((quality == 1) ? 300 : NativeParticleSystem::kMaxParticles);
         int drawn = 0;
+        const GlMesh& pMesh = isVoxel ? meshes_.unitBox : meshes_.octaSphere;
         for (const auto& p : particles_.pool) {
             if (!p.active) continue;
             if (drawn++ >= maxDraw) break;
             float frac = std::clamp(1.0f - p.life / p.maxLife, 0.0f, 1.0f);
-            float s = p.size * (0.45f + 0.75f * frac) * 2.1f;
+            float s = p.size * (0.45f + 0.75f * frac) * (isVoxel ? 1.85f : 2.1f);
             Mat4 m = mul(Mat4::translate(p.x, p.y, p.z),
-                     mul(Mat4::rotateY(p.rot), Mat4::scale(s, s, s)));
-            drawMesh(meshes_.octaSphere, m, 3, p.colorArgb);
+                     mul(Mat4::rotateY(p.rot),
+                     mul(Mat4::rotateX(isVoxel ? p.rot * 0.7f : 0.0f), Mat4::scale(s, s, s))));
+            drawMesh(pMesh, m, 3, p.colorArgb);
         }
 
         if (rain > 0.06f) {
             int drops = (quality == 0) ? 18 : ((quality == 1) ? 40 : 72);
             int alpha = std::clamp(static_cast<int>(rain * 185.0f), 0, 200);
-            int rCol = (alpha << 24) | 0x00CBE8FF;
+            int rCol = (alpha << 24) | (isVoxel ? 0x0060B8FF : 0x00CBE8FF);
             for (int i = 0; i < drops; ++i) {
                 float seed = static_cast<float>(i) * 17.31f;
                 float rx = std::fmod(std::fmod(seed * 3.17f + time * 1.0f, 4.8f) + 4.8f, 4.8f) - 2.4f;
                 float ry = 4.5f - std::fmod(std::fmod(time * 10.5f + seed, 4.5f) + 4.5f, 4.5f);
                 float rz = -(1.8f + std::fmod(seed * 2.13f, 16.5f));
+                float thick = isVoxel ? 0.036f : 0.015f;
+                float tilt = isVoxel ? 0.0f : 12.0f;
                 Mat4 m = mul(Mat4::translate(rx, ry, rz),
-                         mul(Mat4::rotateZ(12.0f), Mat4::scale(0.015f, 0.48f, 0.015f)));
+                         mul(Mat4::rotateZ(tilt), Mat4::scale(thick, 0.48f, thick)));
                 drawMesh(meshes_.unitBox, m, 3, rCol);
             }
         }

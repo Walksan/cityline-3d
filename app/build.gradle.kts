@@ -14,8 +14,8 @@ android {
         applicationId = "com.alpha_platform.cityline.game"
         minSdk = 26
         targetSdk = 35
-        versionCode = 12
-        versionName = "2.6.0-physics-water"
+        versionCode = 13
+        versionName = "2.7.0-multiverse"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

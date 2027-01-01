@@ -13,6 +13,11 @@ enum class GamePhase {
     GAME_OVER
 }
 
+enum class UniverseId(val code: String) {
+    EARTH("EARTH"),
+    BLOCK_WORLD("VOXEL")
+}
+
 enum class DistrictZone {
     DOWNTOWN,
     BRIDGE,
@@ -34,7 +39,10 @@ enum class ObstacleKind {
     CONTAINER_STACK,   // Massive 2-lane harbor cargo stack -> steer to open lane
     TRAFFIC_CONES,     // Low highway cone row -> Hover-Jump over
     RAIL_CROSSING,     // Closing rail crossing boom barrier -> Aero-Skim under
-    COLLAPSED_RUBBLE   // Fallen building concrete & rebar pile during Earthquake!
+    COLLAPSED_RUBBLE,  // Fallen building concrete & rebar pile during Earthquake!
+    MINECART,          // Block Universe: chunky iron ore cart gliding along tracks!
+    TNT_STACK,         // Block Universe: pulsing explosive crate block!
+    VOXEL_FENCE        // Block Universe: low timber & cobble wall -> Hover-Jump over!
 }
 
 enum class RandomEventType {
@@ -154,7 +162,8 @@ enum class ImpactBurstKind {
     STEAM_BLAST,
     BUILDING_COLLAPSE,
     WATER_SPLASH,
-    BUILDING_CRACK
+    BUILDING_CRACK,
+    PORTAL_WARP
 }
 
 data class PhysicsImpactEvent(
@@ -220,6 +229,13 @@ data class BorderGate(
     var triggered: Boolean = false,
     var opened: Boolean = false,
     var openProgress: Float = 0f
+)
+
+data class DimensionPortal(
+    val id: Long,
+    val targetUniverse: UniverseId,
+    var z: Float,
+    var triggered: Boolean = false
 )
 
 data class StreetBuilding(
@@ -300,7 +316,8 @@ enum class CalloutKind {
     SKY_RING_COMBO,
     BOSS_ESCAPED,
     ZONE_ENTERED,
-    RUBBLE_VAULT
+    RUBBLE_VAULT,
+    UNIVERSE_SHIFT
 }
 
 data class WorldCallout(
@@ -368,6 +385,7 @@ data class HudSnapshot(
     val missionSetLevel: Int = 1,
     val shieldCount: Int = 0,
     val puzzlesSolved: Int = 0,
+    val currentUniverse: UniverseId = UniverseId.EARTH,
     val currentCity: CityId = CityId.ISTANBUL,
     val nextCity: CityId = CityId.TOKYO,
     val currentZone: DistrictZone = DistrictZone.DOWNTOWN,
@@ -423,6 +441,7 @@ enum class GameEvent {
     WATER_SPLASH,
     BUILDING_CRACK,
     RUBBLE_VAULT,
+    UNIVERSE_SHIFT,
     CRASH_OFFER_REVIVE,
     GAME_OVER
 }

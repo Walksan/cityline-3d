@@ -536,6 +536,8 @@ class CitylineGameTest {
             }
             for (q in GraphicsQuality.entries) assertTrue(c.qualityNames[q]?.isNotBlank() == true)
             for (cam in CameraMode.entries) assertTrue(c.cameraNames[cam]?.isNotBlank() == true)
+            for (uni in com.cityline.game.model.UniverseId.entries) assertTrue(c.universeNames[uni]?.isNotBlank() == true)
+            assertTrue(c.blockRealmTagline.isNotBlank())
             assertTrue(c.dragToSpin3d.isNotBlank())
             assertTrue(c.trophies.isNotBlank())
             assertTrue(c.recordsTab.isNotBlank())
@@ -543,6 +545,61 @@ class CitylineGameTest {
             assertTrue(c.updateNow.isNotBlank())
             assertTrue(c.checkForUpdates.isNotBlank())
         }
+    }
+
+    @Test
+    fun multiversePortalsAndBlockUniverseWork() {
+        val uniEarth = com.cityline.game.model.UniverseId.EARTH
+        val uniBlock = com.cityline.game.model.UniverseId.BLOCK_WORLD
+
+        // 1. Live title preview switches cleanly between universes
+        val engine = GameEngine(Random(101))
+        assertEquals(uniEarth, engine.currentUniverse)
+        engine.setPreviewUniverse(uniBlock)
+        assertEquals(uniBlock, engine.currentUniverse)
+        assertEquals(uniBlock, engine.buildHudSnapshot().currentUniverse)
+
+        // 2. Starting directly in BLOCK_WORLD spawns iconic voxel obstacles & portal back to EARTH
+        val events = mutableListOf<com.cityline.game.model.GameEvent>()
+        engine.onEvent = { events.add(it) }
+        engine.startNewRun(CityId.ISTANBUL, uniBlock)
+        assertEquals(uniBlock, engine.currentUniverse)
+
+        val seenBlockKinds = mutableSetOf<ObstacleKind>()
+        var shiftedBackToEarth = false
+        var sawPortalImpact = false
+        repeat(1800) {
+            engine.player.invulnerableTimer = 1.0f
+            engine.update(0.02f)
+            engine.obstacles.forEach { seenBlockKinds.add(it.kind) }
+            if (engine.pendingImpactEvents.any { it.kind == com.cityline.game.model.ImpactBurstKind.PORTAL_WARP }) {
+                sawPortalImpact = true
+            }
+            if (engine.currentUniverse == uniEarth) {
+                shiftedBackToEarth = true
+            }
+        }
+        val voxelKinds = setOf(ObstacleKind.MINECART, ObstacleKind.TNT_STACK, ObstacleKind.VOXEL_FENCE)
+        assertTrue(
+            "Expected Block Universe obstacles (MINECART/TNT_STACK/VOXEL_FENCE), got $seenBlockKinds",
+            seenBlockKinds.intersect(voxelKinds).size >= 2
+        )
+        assertTrue("Expected Dimension Portal to shift from BLOCK_WORLD back to EARTH", shiftedBackToEarth)
+        assertTrue("Expected PORTAL_WARP impact burst", sawPortalImpact)
+        assertTrue("Expected UNIVERSE_SHIFT GameEvent", com.cityline.game.model.GameEvent.UNIVERSE_SHIFT in events)
+
+        // 3. Starting on EARTH spawns a Dimension Portal that shifts the player into BLOCK_WORLD!
+        val earthEngine = GameEngine(Random(107))
+        earthEngine.startNewRun(CityId.TOKYO, uniEarth)
+        var reachedBlockWorld = false
+        repeat(1500) {
+            earthEngine.player.invulnerableTimer = 1.0f
+            earthEngine.update(0.02f)
+            if (earthEngine.currentUniverse == uniBlock) {
+                reachedBlockWorld = true
+            }
+        }
+        assertTrue("Expected in-run Dimension Portal from EARTH into BLOCK_WORLD", reachedBlockWorld)
     }
 
     @Test

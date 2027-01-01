@@ -11,6 +11,7 @@ import com.cityline.game.model.MissionItem
 import com.cityline.game.model.MissionKind
 import com.cityline.game.model.PowerUpType
 import com.cityline.game.model.RandomEventType
+import com.cityline.game.model.UniverseId
 import com.cityline.game.model.UpgradeId
 import java.util.Locale
 
@@ -106,6 +107,8 @@ data class LocalizedText(
     val transitSolvePlatform: String,
     val transitPickHighest: String,
     val transitPickLowest: String,
+    val blockRealmTagline: String,
+    val universeNames: Map<UniverseId, String>,
     val cityNames: Map<CityId, String>,
     val zoneNames: Map<DistrictZone, String>,
     val upgradeNames: Map<UpgradeId, String>,
@@ -193,6 +196,11 @@ object GameStrings {
         transitSolvePlatform = "DOĞRU PERONDAN GEÇ",
         transitPickHighest = "EN YÜKSEK NUMARADAN GEÇ",
         transitPickLowest = "EN DÜŞÜK NUMARADAN GEÇ",
+        blockRealmTagline = "16×16 PİKSEL VOKSEL BOYUTU",
+        universeNames = mapOf(
+            UniverseId.EARTH to "DÜNYA",
+            UniverseId.BLOCK_WORLD to "BLOK EVRENİ"
+        ),
         cityNames = mapOf(
             CityId.ISTANBUL to "İSTANBUL",
             CityId.TOKYO to "TOKYO",
@@ -307,7 +315,8 @@ object GameStrings {
             CalloutKind.SKY_RING_COMBO to "HAVA HALKASI",
             CalloutKind.BOSS_ESCAPED to "AVCI DRON ATLATILDI!",
             CalloutKind.ZONE_ENTERED to "BÖLGE",
-            CalloutKind.RUBBLE_VAULT to "ENKAZ ATLANDI!"
+            CalloutKind.RUBBLE_VAULT to "ENKAZ ATLANDI!",
+            CalloutKind.UNIVERSE_SHIFT to "BOYUT GEÇİŞİ"
         )
     )
 
@@ -381,6 +390,11 @@ object GameStrings {
         transitSolvePlatform = "TAKE THE RIGHT PLATFORM",
         transitPickHighest = "TAKE THE HIGHEST NUMBER",
         transitPickLowest = "TAKE THE LOWEST NUMBER",
+        blockRealmTagline = "16×16 PIXEL VOXEL REALM",
+        universeNames = mapOf(
+            UniverseId.EARTH to "EARTH",
+            UniverseId.BLOCK_WORLD to "BLOCK REALM"
+        ),
         cityNames = mapOf(
             CityId.ISTANBUL to "ISTANBUL",
             CityId.TOKYO to "TOKYO",
@@ -495,7 +509,8 @@ object GameStrings {
             CalloutKind.SKY_RING_COMBO to "SKY RING",
             CalloutKind.BOSS_ESCAPED to "PURSUIT EVADED!",
             CalloutKind.ZONE_ENTERED to "DISTRICT",
-            CalloutKind.RUBBLE_VAULT to "RUBBLE VAULT!"
+            CalloutKind.RUBBLE_VAULT to "RUBBLE VAULT!",
+            CalloutKind.UNIVERSE_SHIFT to "DIMENSION JUMP"
         )
     )
 
@@ -569,6 +584,11 @@ object GameStrings {
         transitSolvePlatform = "RICHTIGEN BAHNSTEIG NEHMEN",
         transitPickHighest = "HÖCHSTE NUMMER NEHMEN",
         transitPickLowest = "NIEDRIGSTE NUMMER NEHMEN",
+        blockRealmTagline = "16×16 PIXEL-VOXEL-WELT",
+        universeNames = mapOf(
+            UniverseId.EARTH to "ERDE",
+            UniverseId.BLOCK_WORLD to "BLOCK-WELT"
+        ),
         cityNames = mapOf(
             CityId.ISTANBUL to "ISTANBUL",
             CityId.TOKYO to "TOKIO",
@@ -683,7 +703,8 @@ object GameStrings {
             CalloutKind.SKY_RING_COMBO to "LUFTRING",
             CalloutKind.BOSS_ESCAPED to "DROHNE ABGEHÄNGT!",
             CalloutKind.ZONE_ENTERED to "BEZIRK",
-            CalloutKind.RUBBLE_VAULT to "TRÜMMER-SPRUNG!"
+            CalloutKind.RUBBLE_VAULT to "TRÜMMER-SPRUNG!",
+            CalloutKind.UNIVERSE_SHIFT to "DIMENSIONSSPRUNG"
         )
     )
 
@@ -757,6 +778,11 @@ object GameStrings {
         transitSolvePlatform = "CRUZA EL ANDÉN CORRECTO",
         transitPickHighest = "CRUZA EL NÚMERO MAYOR",
         transitPickLowest = "CRUZA EL NÚMERO MENOR",
+        blockRealmTagline = "DIMENSIÓN VÓXEL 16×16",
+        universeNames = mapOf(
+            UniverseId.EARTH to "TIERRA",
+            UniverseId.BLOCK_WORLD to "REINO BLOQUE"
+        ),
         cityNames = mapOf(
             CityId.ISTANBUL to "ESTAMBUL",
             CityId.TOKYO to "TOKIO",
@@ -871,7 +897,8 @@ object GameStrings {
             CalloutKind.SKY_RING_COMBO to "ANILLO AÉREO",
             CalloutKind.BOSS_ESCAPED to "¡DRON EVADIDO!",
             CalloutKind.ZONE_ENTERED to "ZONA",
-            CalloutKind.RUBBLE_VAULT to "¡ESCOMBRO SALTADO!"
+            CalloutKind.RUBBLE_VAULT to "¡ESCOMBRO SALTADO!",
+            CalloutKind.UNIVERSE_SHIFT to "SALTO DIMENSIONAL"
         )
     )
 

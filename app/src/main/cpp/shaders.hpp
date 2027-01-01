@@ -40,6 +40,7 @@ uniform float uAspect;
 uniform float uRain;
 uniform float uBlackout;
 uniform float uTime;
+uniform float uVoxelMode;
 out vec4 fragColor;
 
 float hash21(vec2 p) {
@@ -61,6 +62,57 @@ float valueNoise(vec2 p) {
 
 void main() {
     float y = clamp((vUv.y - 0.30) / 0.70, 0.0, 1.0);
+    if (uVoxelMode > 0.5) {
+        // 16x16 Classic Voxel Sky: vibrant azure gradient, drifting cube clouds, crisp square sun/moon!
+        vec3 vTop = vec3(0.28, 0.58, 0.98);
+        vec3 vMid = vec3(0.54, 0.80, 1.00);
+        vec3 vHor = vec3(0.80, 0.93, 1.00);
+        vec3 sky = mix(vHor, vMid, smoothstep(0.0, 0.48, y));
+        sky = mix(sky, vTop, smoothstep(0.45, 1.0, y));
+
+        vec3 stormTint = vec3(0.20, 0.28, 0.38);
+        vec3 nightTint = vec3(0.04, 0.06, 0.14);
+        sky = mix(sky, mix(sky * 0.45, stormTint, 0.58), uRain * 0.78);
+        sky = mix(sky, nightTint, uBlackout * 0.90);
+
+        // Crisp Square Voxel Sun / Moon
+        vec2 d = vUv - uSunPos;
+        d.x *= uAspect;
+        float sDist = max(abs(d.x), abs(d.y));
+        float sqHalo = smoothstep(0.145, 0.088, sDist) * (0.48 - uRain * 0.34);
+        float sqCore = step(sDist, 0.072) * (1.0 - uRain * 0.70);
+        vec3 sunCol = mix(vec3(1.0, 0.96, 0.74), vec3(0.88, 0.94, 1.0), uBlackout);
+        sky += sunCol * sqHalo * 0.55;
+        sky = mix(sky, sunCol * 1.18, sqCore);
+
+        // Chunky Pixelated Cube Clouds drifting across the sky!
+        if (vUv.y > 0.42 && vUv.y < 0.95) {
+            vec2 cUv = vec2(vUv.x * 11.0 + uTime * 0.22, vUv.y * 18.0);
+            vec2 cell = floor(cUv);
+            vec2 local = fract(cUv);
+            float n = hash21(vec2(floor(cell.x * 0.5), cell.y));
+            float cOn = step(0.66 - uRain * 0.14, n) * step(0.45, vUv.y) * step(vUv.y, 0.90);
+            if (cOn > 0.5) {
+                // Crisp shaded underside on bottom 28% of each voxel cloud slab
+                float shade = (local.y < 0.28) ? 0.84 : 1.0;
+                vec3 cCol = mix(vec3(0.98, 0.99, 1.0), vec3(0.32, 0.38, 0.48), max(uRain * 0.75, uBlackout * 0.88)) * shade;
+                sky = mix(sky, cCol, 0.86);
+            }
+        }
+
+        // Crisp Square Pixel Stars at Night
+        if (uBlackout > 0.08 && vUv.y > 0.46) {
+            vec2 sg = floor(vUv * vec2(64.0, 110.0));
+            float r = hash21(sg);
+            if (r > 0.982) {
+                float tw = 0.65 + 0.35 * sin(uTime * 4.2 + r * 80.0);
+                sky += vec3(0.94, 0.97, 1.0) * uBlackout * tw;
+            }
+        }
+        fragColor = vec4(sky, 1.0);
+        return;
+    }
+
     vec3 sky = mix(uSkyHorizon, uSkyMid, smoothstep(0.0, 0.44, y));
     sky = mix(sky, uSkyTop, smoothstep(0.40, 1.0, y));
 
@@ -170,6 +222,7 @@ uniform int uZoneCurrent;
 uniform int uZoneNext;
 uniform float uZoneSplitZ;
 uniform float uTime;
+uniform float uVoxelMode;
 
 out vec4 fragColor;
 
@@ -266,7 +319,106 @@ void main() {
     float ao = 1.0;
     vec3 emissive = vec3(0.0);
 
-    if (uMatType == 1 && uUseTextures > 0) {
+    if (uMatType == 10) {
+        // SWIRLING DIMENSIONAL PORTAL VORTEX (vibrant glowing pixel-energy spiral!)
+        vec2 p = (vUv - 0.5) * 2.0;
+        vec2 qp = floor(p * 18.0) / 18.0; // Subtle pixel-art energy shimmer!
+        float r = sqrt(dot(qp, qp) + 0.0001);
+        float ang = atan(qp.y, qp.x);
+        float swirl = sin(r * 13.0 - uTime * 7.5 + ang * 3.0) * 0.5 + 0.5;
+        float ring = sin(r * 22.0 - uTime * 11.0) * 0.5 + 0.5;
+        vec3 coreCol = mix(uTintColor.rgb * 0.65, vec3(0.95, 0.84, 1.0), swirl * 0.72 + ring * 0.28);
+        float edgeGlow = smoothstep(1.05, 0.55, max(abs(p.x), abs(p.y)));
+        fragColor = vec4(coreCol * (1.35 + swirl * 0.65), clamp(0.84 * edgeGlow + 0.14, 0.0, 0.96));
+        return;
+    }
+
+    if (uMatType == 9) {
+        // 16x16 CRISP NEAREST-NEIGHBOR VOXEL BLOCK (100% original pixel-art textures + classic directional face lighting!)
+        vec2 blockUv = vUv;
+        vec3 alb = texture(uAlbedoTex, blockUv).rgb;
+        baseColor = alb * uTintColor.rgb;
+        roughness = 0.88;
+        metallic = 0.02;
+    } else if (uMatType == 1 && uVoxelMode > 0.5) {
+        // 16x16 World-Aligned Voxel Facade (buildings & toppled earthquake voxel towers!)
+        float uAxis = abs(N.x) > 0.5 ? vWorldPos.z : vWorldPos.x;
+        vec2 bUv = (abs(vLocalNormal.y) > 0.65)
+            ? vec2(vWorldPos.x * 0.85, vWorldPos.z * 0.85)
+            : vec2(uAxis * 0.85, -vWorldPos.y * 0.85);
+        vec3 alb = texture(uAlbedoTex, bUv).rgb;
+        baseColor = alb * uTintColor.rgb;
+        roughness = 0.86;
+        metallic = 0.02;
+        if (uBlackout > 0.15 && alb.b > 0.65 && alb.g > 0.55) {
+            emissive = vec3(1.0, 0.86, 0.48) * uBlackout * 1.15;
+        }
+    } else if (uMatType == 2 && uVoxelMode > 0.5) {
+        // 16x16 CRISP VOXEL TERRAIN & COBBLESTONE ROADWAY!
+        float ax = abs(vWorldPos.x);
+        float wz = -vWorldPos.z + uRoadScroll;
+        int localZone = (vWorldPos.z < uZoneSplitZ) ? uZoneNext : uZoneCurrent;
+        bool isOpenWater = false;
+
+        if ((localZone == 1 && ax > 1.32) || (localZone == 3 && ax > 3.90)) {
+            isOpenWater = true;
+            vec2 wUv = vec2(vWorldPos.x * 0.65, wz * 0.65 - uTime * 0.45);
+            baseColor = texture(uWaterAlbedoTex, wUv).rgb * mix(1.0, 0.36, uBlackout);
+            roughness = 0.24;
+            metallic = 0.10;
+        } else if (ax > 1.15) {
+            if (localZone == 2) {
+                vec2 sUv = vec2(vWorldPos.x * 0.85, wz * 0.85);
+                baseColor = texture(uSideAlbedoTex, sUv).rgb * vec3(0.50, 0.54, 0.60);
+            } else if (localZone == 5) {
+                // Warm voxel sandstone market promenade
+                vec2 sUv = vec2(vWorldPos.x * 0.85, wz * 0.85);
+                baseColor = texture(uSideAlbedoTex, sUv).rgb * vec3(1.16, 1.00, 0.72);
+            } else {
+                // Lush 16x16 pixel grass meadow!
+                vec2 gUv = vec2(vWorldPos.x * 0.85, wz * 0.85);
+                baseColor = texture(uGrassAlbedoTex, gUv).rgb;
+            }
+            roughness = 0.90;
+        } else if (ax > 1.02) {
+            // Crisp 16x16 Stone Brick curb border
+            vec2 cUv = vec2(vWorldPos.x * 1.0, wz * 0.9);
+            baseColor = texture(uSideAlbedoTex, cUv).rgb * 1.08;
+            roughness = 0.85;
+        } else {
+            // Crisp 16x16 Cobblestone path + blocky golden lane markers!
+            vec2 rUv = vec2(vWorldPos.x * 0.92, wz * 0.92);
+            baseColor = texture(uAlbedoTex, rUv).rgb;
+            if (localZone == 2) baseColor *= vec3(0.74, 0.78, 0.84);
+            float onDivider = step(abs(ax - 0.34), 0.036);
+            float dash = step(0.45, fract(wz * 0.25));
+            baseColor = mix(baseColor, vec3(0.98, 0.84, 0.24), onDivider * dash * 0.88);
+            roughness = mix(0.84, 0.22, uRain * 0.65);
+        }
+
+        if (!isOpenWater && uFloodLevel > 0.01 && localZone != 2) {
+            float farBlend = clamp(max(smoothstep(4.2, 6.2, ax), smoothstep(-38.0, -52.0, vWorldPos.z)), 0.0, 1.0);
+            float soak = uFloodLevel * (1.0 - farBlend);
+            baseColor = mix(baseColor, baseColor * vec3(0.46, 0.62, 0.74), soak * 0.80);
+            if (farBlend > 0.01) {
+                vec2 fwUv = vec2(vWorldPos.x * 0.65, wz * 0.65 - uTime * 0.65);
+                vec3 fwCol = texture(uWaterAlbedoTex, fwUv).rgb * mix(1.0, 0.38, uBlackout);
+                baseColor = mix(baseColor, fwCol, clamp(uFloodLevel * farBlend * 0.92, 0.0, 0.92));
+            }
+        }
+
+        // Hover-Craft repulsor glow & twin headlights on cobblestone!
+        float dCraft = length(vec2(vWorldPos.x - uPlayerPos.x, vWorldPos.z - uPlayerPos.z));
+        float repulsor = smoothstep(0.80, 0.0, dCraft) * smoothstep(1.6, 0.0, uPlayerPos.y);
+        emissive += uThrusterColor * repulsor * 0.62;
+        float ahead = -(vWorldPos.z - uPlayerPos.z);
+        if (ahead > 0.1 && ahead < 16.0) {
+            float spread = 0.24 + ahead * 0.105;
+            float cone = smoothstep(spread, 0.0, abs(vWorldPos.x - uPlayerPos.x)) * smoothstep(16.0, 0.5, ahead);
+            float beamBoost = mix(0.18, 1.08, max(uBlackout, max(uRain * 0.5, localZone == 2 ? 0.85 : 0.0)));
+            emissive += vec3(0.95, 0.98, 1.0) * cone * beamBoost;
+        }
+    } else if (uMatType == 1 && uUseTextures > 0) {
         // Real 1024x1024 Photorealistic City Facade (keeps facade intact even while toppling during Earthquake!)
         if (vLocalNormal.y < 0.65) {
             float uAxis = abs(N.x) > 0.5 ? vWorldPos.z : vWorldPos.x;
@@ -535,6 +687,14 @@ void main() {
     vec3 litColor;
     if (uMatType == 3) {
         litColor = baseColor * 1.28;
+    } else if (uVoxelMode > 0.5 && uMatType != 4 && uMatType != 5) {
+        // Classic iconic voxel directional face lighting (crisp top / front-back / side contrast!)
+        vec3 an = abs(N);
+        float faceShade = (N.y > 0.5) ? 1.00
+                        : (N.y < -0.5) ? 0.54
+                        : (an.z > an.x) ? 0.85 : 0.72;
+        float lightMod = mix(1.0, 0.36, uBlackout) * mix(1.0, 0.72, uRain * 0.65);
+        litColor = baseColor * faceShade * lightMod + emissive;
     } else {
         float NdotL = max(dot(N, L), 0.0);
         vec3 H = normalize(L + V);
@@ -556,7 +716,8 @@ void main() {
 
     float camDist = length(uCamPos - vWorldPos);
     float fogFactor = 1.0 - exp(-pow(max(camDist * uFogDensity, 0.0001), 1.55));
-    vec3 effectiveFog = mix(uFogColor, vec3(0.06, 0.09, 0.16), max(uBlackout * 0.86, uRain * 0.46));
+    vec3 baseFog = (uVoxelMode > 0.5) ? vec3(0.76, 0.90, 1.00) : uFogColor;
+    vec3 effectiveFog = mix(baseFog, vec3(0.06, 0.09, 0.16), max(uBlackout * 0.86, uRain * 0.46));
     effectiveFog = mix(effectiveFog, vec3(0.64, 0.54, 0.42), uEarthquake * 0.40);
     vec3 finalRgb = mix(litColor, effectiveFog, clamp(fogFactor, 0.0, 0.94));
 
@@ -658,6 +819,7 @@ uniform vec4 uSplashRings[4];   // xy = (x, glZ), z = age, w = strength
 uniform int uZoneCurrent;
 uniform int uZoneNext;
 uniform float uZoneSplitZ;
+uniform float uVoxelMode;
 
 out vec3 vWorldPos;
 out vec3 vWaterNormal;
@@ -745,6 +907,11 @@ float evalFloodHeight(vec2 xz, out float outFoam, out float outWake) {
     float edgeDistX = smoothstep(6.5, 4.4, ax);
     float edgeDistZ = smoothstep(-54.0, -38.0, xz.y);
     h = max(h * edgeDistX * edgeDistZ, 0.015 * uFloodLevel);
+    if (uVoxelMode > 0.5) {
+        // Stepped voxel wave quantization while keeping full 3D crater, V-wake & splash rings!
+        float qh = floor(h * 16.0 + 0.5) / 16.0;
+        h = mix(h, qh, 0.58);
+    }
 
     outFoam = clamp(foam, 0.0, 1.0);
     outWake = clamp(wake, 0.0, 1.0);
@@ -799,6 +966,7 @@ uniform vec3 uThrusterColor;
 uniform int uZoneCurrent;
 uniform int uZoneNext;
 uniform float uZoneSplitZ;
+uniform float uVoxelMode;
 
 out vec4 fragColor;
 
@@ -812,6 +980,28 @@ void main() {
     vec3 V = normalize(uCamPos - vWorldPos);
     vec3 L = normalize(uSunDir);
     float wz = -vWorldPos.z + uRoadScroll;
+
+    if (uVoxelMode > 0.5) {
+        // 16x16 Crisp Pixel-Art Reactive Flood Water!
+        vec2 wUv = vec2(vWorldPos.x * 0.72, wz * 0.72 - uTime * 0.75);
+        vec3 pixCol = texture(uWaterAlbedoTex, wUv).rgb;
+        pixCol = mix(pixCol, vec3(0.32, 0.78, 0.98), clamp(vWake * 0.48, 0.0, 0.55));
+        pixCol = mix(pixCol, pixCol * 0.36, uBlackout);
+        float pxFoam = step(0.42, vFoam);
+        vec3 foamCol = mix(vec3(0.95, 0.99, 1.0), vec3(0.46, 0.56, 0.68), uBlackout);
+        vec3 col = mix(pixCol, foamCol, pxFoam * 0.88);
+        vec2 dp = vWorldPos.xz - uPlayerPos.xz;
+        float rSq = dot(dp, dp);
+        float repGlow = exp(-rSq * 1.45) * smoothstep(1.3, 0.0, uPlayerPos.y);
+        float NdotL = max(dot(normalize(vWaterNormal), L), 0.0);
+        vec3 lit = col * (0.62 + 0.45 * NdotL) + uThrusterColor * repGlow * 0.95;
+        float camDist = length(uCamPos - vWorldPos);
+        float fogFactor = 1.0 - exp(-pow(max(camDist * uFogDensity, 0.0001), 1.55));
+        vec3 effectiveFog = mix(vec3(0.76, 0.90, 1.00), vec3(0.06, 0.09, 0.16), max(uBlackout * 0.86, uRain * 0.46));
+        float alpha = clamp(uFloodLevel * mix(0.78, 0.96, pxFoam) * vEdgeFade * tunnelFade, 0.0, 0.96);
+        fragColor = vec4(mix(lit, effectiveFog, clamp(fogFactor, 0.0, 0.94)), alpha);
+        return;
+    }
 
     // Dual-scrolling photorealistic micro-ripple PBR layers
     vec2 wUv1 = vec2(vWorldPos.x * 0.28 + uTime * 0.055, wz * 0.28 - uTime * 0.56);

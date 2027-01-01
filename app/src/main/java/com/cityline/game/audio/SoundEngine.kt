@@ -64,6 +64,10 @@ class SoundEngine {
                     GameEvent.DISASTER_FLOOD -> playNoiseBurst(440, 0.14f, 0.34f, 92f, 0.25f)
                     GameEvent.WATER_SPLASH -> playNoiseBurst(210, 0.40f, 0.08f, 110f, 0.24f)
                     GameEvent.RUBBLE_VAULT -> playChord(floatArrayOf(659.25f, 987.77f, 1318.51f), 170, 0.22f)
+                    GameEvent.UNIVERSE_SHIFT -> {
+                        playSweep(210f, 1080f, 260, 0.22f)
+                        playChord(floatArrayOf(523.25f, 698.46f, 1046.5f, 1396.9f), 340, 0.25f)
+                    }
                     GameEvent.PUZZLE_FAIL, GameEvent.SHIELD_BREAK, GameEvent.CRASH_OFFER_REVIVE -> {
                         coinStreak = 0
                         playSweep(240f, 95f, 220, 0.24f)

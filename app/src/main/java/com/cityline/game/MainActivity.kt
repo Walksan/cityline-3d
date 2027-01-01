@@ -100,8 +100,11 @@ class MainActivity : ComponentActivity() {
                     language = languageState,
                     canClaimDailyGift = currentEpochDay() > profileState.lastDailyGiftDay,
                     updateState = updateState,
-                    onStartRun = { startCity ->
-                        glView?.runOnEngine { engine.startNewRun(startCity) }
+                    onStartRun = { startCity, startUniverse ->
+                        glView?.runOnEngine { engine.startNewRun(startCity, startUniverse) }
+                    },
+                    onSelectUniversePreview = { universe ->
+                        glView?.runOnEngine { engine.setPreviewUniverse(universe) }
                     },
                     onPause = {
                         glView?.runOnEngine { engine.pause() }
@@ -267,6 +270,7 @@ class MainActivity : ComponentActivity() {
                 GameEvent.WATER_SPLASH -> vibrate(20L, 120)
                 GameEvent.BUILDING_CRACK -> vibrate(24L, 145)
                 GameEvent.RUBBLE_VAULT -> vibrate(22L, 135)
+                GameEvent.UNIVERSE_SHIFT -> vibrate(65L, 210)
                 GameEvent.SHIELD_BREAK, GameEvent.PUZZLE_FAIL, GameEvent.CRASH_OFFER_REVIVE -> vibrate(48L, 210)
                 GameEvent.GAME_OVER -> vibrate(75L, 240)
                 else -> Unit

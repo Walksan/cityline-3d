@@ -28,7 +28,7 @@ class City3DRenderer(
 
     private var nativeHandle: Long = 0L
 
-    private val headerBuf = FloatArray(56)
+    private val headerBuf = FloatArray(60)
     private val paletteBuf = IntArray(26)
     private val buildingsBuf = FloatArray(64 * 14)
     private val propsBuf = FloatArray(64 * 3)
@@ -229,6 +229,10 @@ class City3DRenderer(
         headerBuf[53] = cr.vx
         headerBuf[54] = cr.vz
         headerBuf[55] = engine.earthquakeIntensity
+        headerBuf[56] = engine.currentUniverse.ordinal.toFloat()
+        headerBuf[57] = engine.activeDimensionPortal?.z ?: -10f
+        headerBuf[58] = engine.activeDimensionPortal?.targetUniverse?.ordinal?.toFloat() ?: 0f
+        headerBuf[59] = engine.portalWarpTimer
 
         paletteBuf[0] = pal.skyTop
         paletteBuf[1] = pal.skyMid

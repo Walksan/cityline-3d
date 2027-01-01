@@ -69,6 +69,7 @@ import com.cityline.game.model.HudSnapshot
 import com.cityline.game.model.PlayerProfile
 import com.cityline.game.model.PowerUpType
 import com.cityline.game.model.RandomEventType
+import com.cityline.game.model.UniverseId
 import com.cityline.game.model.UpgradeId
 import com.cityline.game.puzzle.ActiveBorderPuzzle
 import com.cityline.game.puzzle.ActiveTransitGate
@@ -87,6 +88,7 @@ private val CoralAction = Color(0xFFE6513B)
 private val EmeraldOk = Color(0xFF1F9D68)
 private val EmeraldOkDark = Color(0xFF14724A)
 private val SkyShield = Color(0xFF0096C7)
+private val PortalViolet = Color(0xFF7C3AED)
 private val TransitBadgeBg = Color(0xE8162333)
 
 private enum class HomeSheet { NONE, HANGAR, MISSIONS, TROPHIES, SETTINGS }
@@ -99,7 +101,8 @@ fun CitylineUiLayer(
     language: AppLanguage,
     canClaimDailyGift: Boolean,
     updateState: UpdateUiState,
-    onStartRun: (CityId?) -> Unit,
+    onStartRun: (CityId?, UniverseId) -> Unit,
+    onSelectUniversePreview: (UniverseId) -> Unit,
     onPause: () -> Unit,
     onResume: () -> Unit,
     onReturnToTitle: () -> Unit,
@@ -122,6 +125,7 @@ fun CitylineUiLayer(
     val copy = GameStrings.of(language)
     var openSheet by remember { mutableStateOf(HomeSheet.NONE) }
     var chosenStartCity by remember { mutableStateOf<CityId?>(null) }
+    var chosenUniverse by remember { mutableStateOf(UniverseId.EARTH) }
 
     // Keep native C++20 3D Hangar Turntable Camera synced cleanly with Hangar modal state
     val hangarLive = hud.phase == GamePhase.TITLE && openSheet == HomeSheet.HANGAR
@@ -140,7 +144,7 @@ fun CitylineUiLayer(
             )
         }
 
-        // Title screen over live 3D hover-craft gliding down the city avenue (hidden while 3D Hangar Showroom is open)
+        // Title screen over live 3D hover-craft gliding down the avenue (Earth or Block Universe!)
         AnimatedVisibility(
             visible = hud.phase == GamePhase.TITLE && openSheet != HomeSheet.HANGAR,
             enter = fadeIn(),
@@ -151,13 +155,18 @@ fun CitylineUiLayer(
                 copy = copy,
                 language = language,
                 canClaimDailyGift = canClaimDailyGift,
+                selectedUniverse = chosenUniverse,
+                onSelectUniverse = { uni ->
+                    chosenUniverse = uni
+                    onSelectUniversePreview(uni)
+                },
                 selectedStartCity = chosenStartCity,
                 onSelectStartCity = { city ->
                     chosenStartCity = if (chosenStartCity == city) null else city
                 },
                 onStartRun = {
                     openSheet = HomeSheet.NONE
-                    onStartRun(chosenStartCity)
+                    onStartRun(chosenStartCity, chosenUniverse)
                 },
                 onOpenHangar = { openSheet = HomeSheet.HANGAR },
                 onOpenMissions = { openSheet = HomeSheet.MISSIONS },
@@ -199,7 +208,7 @@ fun CitylineUiLayer(
                 settings = settings,
                 language = language,
                 onResume = onResume,
-                onRetry = { onStartRun(chosenStartCity) },
+                onRetry = { onStartRun(chosenStartCity, chosenUniverse) },
                 onHome = onReturnToTitle,
                 onSettingsChanged = onSettingsChanged,
                 onLanguageSelected = onLanguageSelected
@@ -215,7 +224,7 @@ fun CitylineUiLayer(
             GameOverModal(
                 hud = hud,
                 copy = copy,
-                onRetry = { onStartRun(chosenStartCity) },
+                onRetry = { onStartRun(chosenStartCity, chosenUniverse) },
                 onOpenHangar = {
                     onReturnToTitle()
                     openSheet = HomeSheet.HANGAR
@@ -280,6 +289,8 @@ private fun TitleScreenOverlay(
     copy: LocalizedText,
     language: AppLanguage,
     canClaimDailyGift: Boolean,
+    selectedUniverse: UniverseId,
+    onSelectUniverse: (UniverseId) -> Unit,
     selectedStartCity: CityId?,
     onSelectStartCity: (CityId) -> Unit,
     onStartRun: () -> Unit,
@@ -381,31 +392,89 @@ private fun TitleScreenOverlay(
             }
             Spacer(Modifier.height(10.dp))
 
-            // Tappable city starting route pills (all 7 cities, horizontally scrollable on narrow screens)
+            // Multiverse Switcher Pill: Earth World Tour vs 16x16 Block Universe (live 3D preview!)
             Row(
                 modifier = Modifier
-                    .horizontalScroll(rememberScrollState())
                     .clip(RoundedCornerShape(12.dp))
                     .background(TransitBadgeBg)
-                    .padding(horizontal = 5.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    .border(1.5.dp, if (selectedUniverse == UniverseId.BLOCK_WORLD) PortalViolet else SignalAmber.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                CityId.entries.forEach { city ->
-                    val picked = selectedStartCity == city
+                UniverseId.entries.forEach { uni ->
+                    val active = selectedUniverse == uni
+                    val pillBg = when {
+                        !active -> Color.Transparent
+                        uni == UniverseId.BLOCK_WORLD -> PortalViolet
+                        else -> SignalAmber
+                    }
+                    val pillFg = when {
+                        !active -> Color.White.copy(alpha = 0.78f)
+                        uni == UniverseId.BLOCK_WORLD -> Color.White
+                        else -> InkNavy
+                    }
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
-                            .background(if (picked) SignalAmber else Color.Transparent)
-                            .clickable { onSelectStartCity(city) }
-                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                            .background(pillBg)
+                            .clickable { onSelectUniverse(uni) }
+                            .padding(horizontal = 12.dp, vertical = 5.dp)
                     ) {
                         Text(
-                            text = city.code,
-                            color = if (picked) InkNavy else Color.White.copy(alpha = 0.8f),
+                            text = copy.universeNames[uni].orEmpty(),
+                            color = pillFg,
                             fontWeight = FontWeight.Black,
-                            fontSize = 10.sp
+                            fontSize = 10.sp,
+                            letterSpacing = 0.8.sp
                         )
                     }
+                }
+            }
+
+            Spacer(Modifier.height(7.dp))
+
+            if (selectedUniverse == UniverseId.EARTH) {
+                // Tappable city starting route pills (all 7 cities, horizontally scrollable on narrow screens)
+                Row(
+                    modifier = Modifier
+                        .horizontalScroll(rememberScrollState())
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(TransitBadgeBg)
+                        .padding(horizontal = 5.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    CityId.entries.forEach { city ->
+                        val picked = selectedStartCity == city
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (picked) SignalAmber else Color.Transparent)
+                                .clickable { onSelectStartCity(city) }
+                                .padding(horizontal = 6.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = city.code,
+                                color = if (picked) InkNavy else Color.White.copy(alpha = 0.8f),
+                                fontWeight = FontWeight.Black,
+                                fontSize = 10.sp
+                            )
+                        }
+                    }
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(PortalViolet.copy(alpha = 0.88f))
+                        .padding(horizontal = 12.dp, vertical = 5.dp)
+                ) {
+                    Text(
+                        text = copy.blockRealmTagline,
+                        color = Color.White,
+                        fontWeight = FontWeight.Black,
+                        fontSize = 9.sp,
+                        letterSpacing = 1.0.sp
+                    )
                 }
             }
 
@@ -625,23 +694,36 @@ private fun InGameHud(
                 }
             }
 
-            // Dynamic City Route Strip + Active District Zone Badge
+            // Dynamic City Route Strip (Earth) or Active Dimension Pill (Block Universe) + District Zone Badge
             Column(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .padding(top = 60.dp)
                     .clip(RoundedCornerShape(10.dp))
-                    .background(TransitBadgeBg)
+                    .background(if (hud.currentUniverse == UniverseId.BLOCK_WORLD) Color(0xE83B1966) else TransitBadgeBg)
                     .padding(horizontal = 12.dp, vertical = 5.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(copy.cityNames[hud.currentCity].orEmpty(), color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 10.sp)
-                    Box(Modifier.width(60.dp).height(5.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.2f))) {
-                        Box(Modifier.fillMaxWidth(hud.cityLegProgress).height(5.dp).clip(CircleShape).background(SignalAmber))
+                if (hud.currentUniverse == UniverseId.BLOCK_WORLD) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Box(Modifier.size(7.dp).background(Color(0xFF22E58A)))
+                        Text(
+                            text = copy.universeNames[UniverseId.BLOCK_WORLD].orEmpty(),
+                            color = Color.White,
+                            fontWeight = FontWeight.Black,
+                            fontSize = 10.sp,
+                            letterSpacing = 1.0.sp
+                        )
                     }
-                    Text(copy.cityNames[hud.nextCity].orEmpty(), color = SignalAmber, fontWeight = FontWeight.Bold, fontSize = 10.sp)
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(copy.cityNames[hud.currentCity].orEmpty(), color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 10.sp)
+                        Box(Modifier.width(60.dp).height(5.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.2f))) {
+                            Box(Modifier.fillMaxWidth(hud.cityLegProgress).height(5.dp).clip(CircleShape).background(SignalAmber))
+                        }
+                        Text(copy.cityNames[hud.nextCity].orEmpty(), color = SignalAmber, fontWeight = FontWeight.Bold, fontSize = 10.sp)
+                    }
                 }
                 val zoneDotCol = when (hud.currentZone) {
                     DistrictZone.BRIDGE -> SkyShield
@@ -719,6 +801,11 @@ private fun InGameHud(
                         val cityName = city?.let { copy.cityNames[it] } ?: hud.calloutValue
                         "${copy.callouts[cKind]} · $cityName"
                     }
+                    CalloutKind.UNIVERSE_SHIFT -> {
+                        val uni = runCatching { UniverseId.valueOf(hud.calloutValue) }.getOrNull()
+                        val uName = uni?.let { copy.universeNames[it] } ?: hud.calloutValue
+                        "${copy.callouts[cKind]} · $uName"
+                    }
                     else -> {
                         val base = copy.callouts[cKind].orEmpty()
                         if (hud.calloutValue.isNotEmpty()) "$base  ${hud.calloutValue}" else base
@@ -727,6 +814,7 @@ private fun InGameHud(
                 if (text.isNotEmpty()) {
                     val calloutBg = when (cKind) {
                         CalloutKind.RAMP_LAUNCH -> SkyShield
+                        CalloutKind.UNIVERSE_SHIFT -> PortalViolet
                         CalloutKind.BOSS_ESCAPED, CalloutKind.ZONE_ENTERED, CalloutKind.RUBBLE_VAULT -> EmeraldOk
                         CalloutKind.EVENT_STARTED -> when (hud.calloutValue) {
                             RandomEventType.DRONE_PURSUIT.name, RandomEventType.EARTHQUAKE.name -> CoralAction
@@ -736,7 +824,8 @@ private fun InGameHud(
                         else -> SignalAmber
                     }
                     val calloutFg = when (cKind) {
-                        CalloutKind.RAMP_LAUNCH, CalloutKind.BOSS_ESCAPED, CalloutKind.ZONE_ENTERED, CalloutKind.RUBBLE_VAULT -> Color.White
+                        CalloutKind.RAMP_LAUNCH, CalloutKind.UNIVERSE_SHIFT,
+                        CalloutKind.BOSS_ESCAPED, CalloutKind.ZONE_ENTERED, CalloutKind.RUBBLE_VAULT -> Color.White
                         CalloutKind.EVENT_STARTED -> when (hud.calloutValue) {
                             RandomEventType.DRONE_PURSUIT.name,
                             RandomEventType.EARTHQUAKE.name,

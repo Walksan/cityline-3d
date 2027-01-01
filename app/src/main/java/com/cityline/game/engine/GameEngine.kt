@@ -11,6 +11,7 @@ import com.cityline.game.model.CityId
 import com.cityline.game.model.CityPalette
 import com.cityline.game.model.Coin
 import com.cityline.game.model.CrashPhysicsState
+import com.cityline.game.model.DimensionPortal
 import com.cityline.game.model.DistrictZone
 import com.cityline.game.model.GameEvent
 import com.cityline.game.model.GamePhase
@@ -38,6 +39,7 @@ import com.cityline.game.model.StreetBuilding
 import com.cityline.game.model.StreetProp
 import com.cityline.game.model.TrailPoint
 import com.cityline.game.model.TreasureDrone
+import com.cityline.game.model.UniverseId
 import com.cityline.game.model.UpgradeId
 import com.cityline.game.model.WorldCallout
 import com.cityline.game.puzzle.ActiveBorderPuzzle
@@ -122,12 +124,20 @@ class GameEngine(
         private set
     var activeBorderGate: BorderGate? = null
         private set
+    var activeDimensionPortal: DimensionPortal? = null
+        private set
     var activeBorderPuzzle: ActiveBorderPuzzle? = null
         private set
     var activeRandomEvent: ActiveRandomEvent? = null
         private set
     var activeCallout: WorldCallout? = null
         private set
+
+    var currentUniverse: UniverseId = UniverseId.EARTH
+        private set
+    var portalWarpTimer: Float = 0f
+        private set
+    private var nextPortalDist = 175f
 
     var projectedGateSigns: List<ProjectedGateSign> = emptyList()
     var liveFps: Int = 60
@@ -323,10 +333,21 @@ class GameEngine(
         return true
     }
 
-    fun startNewRun(startCity: CityId? = null) {
+    fun setPreviewUniverse(universe: UniverseId) {
+        if (phase != GamePhase.TITLE || currentUniverse == universe) return
+        currentUniverse = universe
+        currentZone = DistrictZone.DOWNTOWN
+        spawningZone = DistrictZone.DOWNTOWN
+        zoneTransitionZ = 200f
+        seedCityScenery()
+    }
+
+    fun startNewRun(startCity: CityId? = null, startUniverse: UniverseId = UniverseId.EARTH) {
         hangarShowcaseActive = false
         hangarPreviewCraft = profile.selectedCraft
         phase = GamePhase.PLAYING
+        currentUniverse = startUniverse
+        portalWarpTimer = 0f
         player.x = 0f
         player.targetX = 0f
         player.vx = 0f
@@ -364,6 +385,7 @@ class GameEngine(
 
         activeTransitGate = null
         activeBorderGate = null
+        activeDimensionPortal = null
         activeBorderPuzzle = null
         activeRandomEvent = null
         activeCallout = null
@@ -407,6 +429,11 @@ class GameEngine(
         currentLegLength = 285f + random.nextFloat() * 55f
         nextTransitGateDist = 125f + random.nextFloat() * 35f
         nextBorderGateDist = currentLegLength
+        nextPortalDist = if (startUniverse == UniverseId.EARTH) {
+            175f + random.nextFloat() * 45f
+        } else {
+            245f + random.nextFloat() * 55f
+        }
         nextRandomEventDist = 72f + random.nextFloat() * 35f
         powerUpCooldownM = 75f
         rampCooldownM = 50f
@@ -439,10 +466,12 @@ class GameEngine(
         pendingImpactEvents.clear()
         activeTransitGate = null
         activeBorderGate = null
+        activeDimensionPortal = null
         activeBorderPuzzle = null
         activeRandomEvent = null
         activeCallout = null
         projectedGateSigns = emptyList()
+        portalWarpTimer = 0f
         rainIntensity = 0f
         blackoutIntensity = 0f
         tailwindIntensity = 0f
@@ -699,7 +728,9 @@ class GameEngine(
                 showCallout(CalloutKind.ZONE_ENTERED, currentZone.name)
                 onEvent?.invoke(GameEvent.ZONE_CHANGED)
             }
-        } else if (distanceMeters >= nextZoneDist && activeBorderGate == null && (nextBorderGateDist - distanceMeters) > 36f) {
+        } else if (distanceMeters >= nextZoneDist && activeBorderGate == null && activeDimensionPortal == null &&
+            (currentUniverse == UniverseId.BLOCK_WORLD || (nextBorderGateDist - distanceMeters) > 36f)
+        ) {
             spawningZone = drawNextZone(currentZone)
             zoneTransitionZ = 93.0f
             nextZoneDist = distanceMeters + 105f + random.nextFloat() * 38f
@@ -794,6 +825,10 @@ class GameEngine(
             trail[i] = tp.copy(z = tp.z - dz * 0.50f, age = tp.age + dt)
         }
 
+        if (portalWarpTimer > 0f) {
+            portalWarpTimer = (portalWarpTimer - dt * 1.35f).coerceAtLeast(0f)
+        }
+
         updateCityScenery(dt, speed)
         updateSpawning(dz, distDelta)
         updateRampsAndSkyRings(dz)
@@ -802,6 +837,7 @@ class GameEngine(
         updatePowerUps(dz)
         updateTransitGate(dz)
         updateBorderGate(dt, dz)
+        updateDimensionPortal(dz)
     }
 
     private fun updateRandomEvent(dt: Float) {
@@ -899,7 +935,7 @@ class GameEngine(
             return
         }
 
-        if (distanceMeters >= nextRandomEventDist && activeBorderGate == null && activeTransitGate == null) {
+        if (distanceMeters >= nextRandomEventDist && activeBorderGate == null && activeTransitGate == null && activeDimensionPortal == null) {
             val disasters = listOf(RandomEventType.EARTHQUAKE, RandomEventType.FLASH_FLOOD).filter { it != lastRandomEventType }
             val chosen = if (disasters.isNotEmpty() && random.nextFloat() < 0.45f) {
                 disasters.random(random)
@@ -1217,14 +1253,23 @@ class GameEngine(
         powerUpCooldownM -= distDelta
         rampCooldownM -= distDelta
 
-        if (distanceMeters >= nextBorderGateDist && activeBorderGate == null && activeTransitGate == null) {
+        if (distanceMeters >= nextPortalDist && activeDimensionPortal == null && activeBorderGate == null && activeTransitGate == null) {
+            val targetUni = if (currentUniverse == UniverseId.EARTH) UniverseId.BLOCK_WORLD else UniverseId.EARTH
+            activeDimensionPortal = DimensionPortal(id = nextEntityId++, targetUniverse = targetUni, z = 84f)
+            patternCooldown = 36f
+            return
+        }
+
+        if (currentUniverse == UniverseId.EARTH && distanceMeters >= nextBorderGateDist &&
+            activeBorderGate == null && activeTransitGate == null && activeDimensionPortal == null
+        ) {
             activeBorderGate = BorderGate(id = nextEntityId++, nextCity = upcomingCityId, z = 82f)
             patternCooldown = 40f
             return
         }
 
-        if (distanceMeters >= nextTransitGateDist && activeTransitGate == null && activeBorderGate == null) {
-            nextTransitGateDist = nextBorderGateDist + 140f
+        if (distanceMeters >= nextTransitGateDist && activeTransitGate == null && activeBorderGate == null && activeDimensionPortal == null) {
+            nextTransitGateDist = distanceMeters + 165f + random.nextFloat() * 45f
             val diff = (citiesVisitedThisRun - 1).coerceIn(0, 4)
             activeTransitGate = puzzleGenerator.createTransitGate(z = 78f, difficulty = diff)
             patternCooldown = 34f
@@ -1257,31 +1302,35 @@ class GameEngine(
             }
 
             when (ev) {
-                RandomEventType.RUSH_CONVOY -> spawnRushConvoyPattern(78f)
+                RandomEventType.RUSH_CONVOY -> if (currentUniverse == UniverseId.BLOCK_WORLD) spawnMinecartPattern(78f, moving = true) else spawnRushConvoyPattern(78f)
                 RandomEventType.ROADWORK_GAUNTLET -> spawnRoadworkGauntletPattern(78f)
-                else -> spawnCityObstaclePattern(78f)
+                else -> if (currentUniverse == UniverseId.BLOCK_WORLD) spawnBlockUniversePattern(78f) else spawnCityObstaclePattern(78f)
             }
         }
     }
 
     /**
-     * Spawns a glowing 3D Launch Ramp leading smoothly over a city vehicle
+     * Spawns a glowing 3D Launch Ramp leading smoothly over a vehicle (or voxel TNT/Minecart)
      * straight through 3 floating 3D Golden Sky-Rings!
      */
     private fun spawnRampAndSkyRings(startZ: Float) {
         val rx = listOf(-0.54f, 0f, 0.54f).random(random)
         jumpRamps.add(JumpRamp(id = nextEntityId++, x = rx, z = startZ))
 
-        // Vehicle directly behind ramp so soaring cleanly over it feels epic!
+        val obstacleKind = if (currentUniverse == UniverseId.BLOCK_WORLD) {
+            if (random.nextBoolean()) ObstacleKind.TNT_STACK else ObstacleKind.MINECART
+        } else {
+            ObstacleKind.CITY_VAN
+        }
         obstacles.add(
             Obstacle(
                 id = nextEntityId++,
-                kind = ObstacleKind.CITY_VAN,
+                kind = obstacleKind,
                 x = rx,
                 z = startZ + 5.8f,
-                halfWidth = 0.25f,
-                height = 1.08f,
-                depth = 1.55f,
+                halfWidth = if (obstacleKind == ObstacleKind.TNT_STACK) 0.30f else 0.26f,
+                height = if (obstacleKind == ObstacleKind.TNT_STACK) 0.98f else 1.04f,
+                depth = if (obstacleKind == ObstacleKind.TNT_STACK) 0.98f else 1.50f,
                 colorVariant = random.nextInt(2)
             )
         )
@@ -1590,6 +1639,113 @@ class GameEngine(
         }
     }
 
+    private fun spawnMinecartPattern(startZ: Float, moving: Boolean = false) {
+        val lane = listOf(-0.56f, 0f, 0.56f).random(random)
+        obstacles.add(
+            Obstacle(
+                id = nextEntityId++,
+                kind = ObstacleKind.MINECART,
+                x = lane,
+                z = startZ,
+                halfWidth = 0.28f,
+                height = 0.96f,
+                depth = 1.48f,
+                colorVariant = random.nextInt(3),
+                baseX = if (moving) lane * 0.45f else lane,
+                oscAmp = if (moving) 0.48f else 0f,
+                oscSpeed = if (moving) 2.0f + (distanceMeters * 0.0008f).coerceAtMost(1.1f) else 0f,
+                oscPhase = random.nextFloat() * 6.28f
+            )
+        )
+        val safeX = if (lane > 0f) -0.56f else 0.56f
+        spawnCoinArc(startZ - 3f, count = 5, startX = safeX, endX = safeX, height = 0.32f)
+        maybeSpawnPowerUp(safeX, startZ + 11f)
+    }
+
+    private fun spawnTntStackPattern(startZ: Float) {
+        val twoLanes = random.nextBoolean()
+        if (twoLanes) {
+            val openLane = listOf(-0.56f, 0f, 0.56f).random(random)
+            for (lane in listOf(-0.56f, 0f, 0.56f)) {
+                if (lane == openLane) continue
+                obstacles.add(
+                    Obstacle(
+                        id = nextEntityId++,
+                        kind = ObstacleKind.TNT_STACK,
+                        x = lane,
+                        z = startZ,
+                        halfWidth = 0.30f,
+                        height = 1.00f,
+                        depth = 1.00f,
+                        colorVariant = random.nextInt(2)
+                    )
+                )
+            }
+            spawnCoinArc(startZ - 2.5f, count = 5, startX = openLane, endX = openLane, height = 0.32f)
+            maybeSpawnPowerUp(openLane, startZ + 11f)
+        } else {
+            val lane = listOf(-0.56f, 0f, 0.56f).random(random)
+            obstacles.add(
+                Obstacle(
+                    id = nextEntityId++,
+                    kind = ObstacleKind.TNT_STACK,
+                    x = lane,
+                    z = startZ,
+                    halfWidth = 0.30f,
+                    height = 1.00f,
+                    depth = 1.00f,
+                    colorVariant = 1
+                )
+            )
+            obstacles.add(
+                Obstacle(
+                    id = nextEntityId++,
+                    kind = ObstacleKind.TNT_STACK,
+                    x = -lane,
+                    z = startZ + 10.5f,
+                    halfWidth = 0.30f,
+                    height = 1.00f,
+                    depth = 1.00f,
+                    colorVariant = 0
+                )
+            )
+            spawnCoinArc(startZ, count = 5, startX = -lane * 0.7f, endX = lane * 0.7f, height = 0.32f)
+            patternCooldown = 7f
+        }
+    }
+
+    private fun spawnVoxelFencePattern(startZ: Float) {
+        val wide = random.nextFloat() < 0.65f
+        val fx = if (wide) 0f else (if (random.nextBoolean()) -0.38f else 0.38f)
+        obstacles.add(
+            Obstacle(
+                id = nextEntityId++,
+                kind = ObstacleKind.VOXEL_FENCE,
+                x = fx,
+                z = startZ,
+                halfWidth = if (wide) 0.94f else 0.54f,
+                height = 0.44f,
+                depth = 0.38f,
+                colorVariant = random.nextInt(2)
+            )
+        )
+        if (!hasJumped) showJumpHintFlag = true
+        for (i in 0 until 3) {
+            coins.add(Coin(nextEntityId++, fx, if (i == 1) 0.94f else 0.62f, startZ - 2.0f + i * 2.0f, phase = i * 0.5f, value = 2))
+        }
+    }
+
+    private fun spawnBlockUniversePattern(startZ: Float) {
+        val roll = random.nextInt(8)
+        when (roll) {
+            0, 1 -> spawnMinecartPattern(startZ, moving = roll == 1 && distanceMeters > 55f)
+            2, 3 -> spawnTntStackPattern(startZ)
+            4, 5 -> spawnVoxelFencePattern(startZ)
+            6 -> spawnOverheadSign(startZ)
+            else -> if (random.nextBoolean()) spawnSteamVents(startZ) else spawnWreckingBall(startZ)
+        }
+    }
+
     private fun spawnCoinArc(startZ: Float, count: Int, startX: Float, endX: Float, height: Float) {
         for (i in 0 until count) {
             val t = if (count <= 1) 0f else i.toFloat() / (count - 1)
@@ -1620,7 +1776,9 @@ class GameEngine(
             }
 
             obs.z -= dz
-            if ((obs.kind == ObstacleKind.MOVING_TRAM || obs.kind == ObstacleKind.WRECKING_BALL) && !obs.shattered) {
+            if ((obs.kind == ObstacleKind.MOVING_TRAM || obs.kind == ObstacleKind.WRECKING_BALL ||
+                    (obs.kind == ObstacleKind.MINECART && obs.oscAmp > 0.01f)) && !obs.shattered
+            ) {
                 obs.x = obs.baseX + sin(worldTime * obs.oscSpeed + obs.oscPhase) * obs.oscAmp
             } else if (obs.kind == ObstacleKind.STEAM_VENT && !obs.shattered) {
                 val raw = (worldTime * obs.oscSpeed + obs.oscPhase) % 1f
@@ -1735,9 +1893,12 @@ class GameEngine(
     private fun obstacleMass(kind: ObstacleKind): Float = when (kind) {
         ObstacleKind.TRAFFIC_CONES -> 0.25f
         ObstacleKind.LOW_BARRICADE -> 0.45f
+        ObstacleKind.VOXEL_FENCE -> 0.55f
         ObstacleKind.LASER_MINE -> 0.50f
         ObstacleKind.RAIL_CROSSING -> 0.85f
+        ObstacleKind.TNT_STACK -> 0.90f
         ObstacleKind.OVERHEAD_SIGN -> 1.15f
+        ObstacleKind.MINECART -> 1.45f
         ObstacleKind.CITY_VAN -> 1.65f
         ObstacleKind.MOVING_TRAM -> 2.10f
         ObstacleKind.WRECKING_BALL -> 3.60f
@@ -1752,6 +1913,9 @@ class GameEngine(
         return when (obs.kind) {
             ObstacleKind.TRAFFIC_CONES -> 0xFFFF6B1A.toInt() to 0xFFFFF8E8.toInt()
             ObstacleKind.LOW_BARRICADE -> pal.barricadeYellow to pal.gantrySteel
+            ObstacleKind.VOXEL_FENCE -> 0xFFC6955A.toInt() to 0xFF89909A.toInt()
+            ObstacleKind.TNT_STACK -> 0xFFDF3830.toInt() to 0xFFFFB703.toInt()
+            ObstacleKind.MINECART -> 0xFF6B7380.toInt() to 0xFF22E58A.toInt()
             ObstacleKind.OVERHEAD_SIGN -> pal.awningAccent to 0xFFFFD43B.toInt()
             ObstacleKind.LASER_MINE -> 0xFFFF2A3C.toInt() to 0xFFFF9F1C.toInt()
             ObstacleKind.DOUBLE_DECKER_BUS -> (if (obs.colorVariant == 0) 0xFFD62828.toInt() else pal.vehicleBodyB) to 0xFFF4F6FA.toInt()
@@ -2275,6 +2439,60 @@ class GameEngine(
         }
     }
 
+    private fun updateDimensionPortal(dz: Float) {
+        val portal = activeDimensionPortal ?: return
+        portal.z -= dz
+        if (!portal.triggered && portal.z <= PerspectiveProjector.PLAYER_Z + 0.65f) {
+            portal.triggered = true
+            enterUniverse(portal.targetUniverse)
+        }
+        if (portal.z < -4.5f) {
+            activeDimensionPortal = null
+        }
+    }
+
+    internal fun enterUniverse(target: UniverseId) {
+        currentUniverse = target
+        portalWarpTimer = 1.0f
+        player.invulnerableTimer = maxOf(player.invulnerableTimer, 1.6f)
+        obstacles.removeAll { it.z < 28f }
+        patternCooldown = 14f
+
+        val bonus = 200 * effectiveMultiplier()
+        score += bonus
+        runCoins += 10
+        advanceMission(MissionKind.COLLECT_COINS, 10)
+
+        shakeIntensity = maxOf(shakeIntensity, 0.55f)
+        screenFlashColor = if (target == UniverseId.BLOCK_WORLD) 0xFFA855F7.toInt() else 0xFF38BDF8.toInt()
+        screenFlashAlpha = 0.52f
+
+        queueImpactEvent(
+            ImpactBurstKind.PORTAL_WARP,
+            player.x,
+            player.y + 0.55f,
+            PerspectiveProjector.PLAYER_Z,
+            0f,
+            3.6f,
+            4.5f,
+            0xFFA855F7.toInt(),
+            0xFF38BDF8.toInt()
+        )
+        showCallout(CalloutKind.UNIVERSE_SHIFT, target.name)
+        onEvent?.invoke(GameEvent.UNIVERSE_SHIFT)
+
+        currentZone = DistrictZone.DOWNTOWN
+        spawningZone = DistrictZone.DOWNTOWN
+        zoneTransitionZ = 200f
+        nextZoneDist = distanceMeters + 78f + random.nextFloat() * 30f
+        seedCityScenery()
+
+        nextPortalDist = distanceMeters + 225f + random.nextFloat() * 65f
+        if (target == UniverseId.EARTH && nextBorderGateDist < distanceMeters + 120f) {
+            nextBorderGateDist = distanceMeters + 150f + random.nextFloat() * 45f
+        }
+    }
+
     private fun advanceMission(kind: MissionKind, delta: Int) {
         if (delta <= 0) return
         var changed = false
@@ -2590,6 +2808,7 @@ class GameEngine(
             missionSetLevel = profile.missionSetLevel,
             shieldCount = player.shieldCount,
             puzzlesSolved = puzzlesSolved,
+            currentUniverse = currentUniverse,
             currentCity = currentCityId,
             nextCity = upcomingCityId,
             currentZone = currentZone,
