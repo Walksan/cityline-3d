@@ -2414,6 +2414,97 @@ private fun SettingsControlsBlock(
         SettingToggleRow(copy.telemetryLabel, if (settings.showTelemetry) copy.on else copy.off, settings.showTelemetry) {
             onSettingsChanged(settings.copy(showTelemetry = !settings.showTelemetry))
         }
+
+        // Music Audio Settings Card (top: Music List button, bottom: Volume slider + On/Off toggle)
+        var showMusicList by remember { mutableStateOf(false) }
+        val activeTrackTitle = com.cityline.game.audio.MusicCatalog.byId(settings.selectedMusicTrackId)?.displayTitle
+            ?: copy.musicAutoPlaylist
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(PaperSurface)
+                .padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = copy.musicAudioSettingsTitle,
+                color = InkNavy,
+                fontWeight = FontWeight.Black,
+                fontSize = 11.sp,
+                letterSpacing = 0.8.sp
+            )
+
+            // Top button: Music List
+            TactileButton(
+                label = "${copy.musicListButton}  ·  $activeTrackTitle",
+                bgColor = InkNavy,
+                lipColor = Color(0xFF0D1622),
+                textColor = Color.White,
+                fontSize = 11,
+                onClick = { showMusicList = true },
+                modifier = Modifier.fillMaxWidth().height(40.dp)
+            )
+
+            // Bottom control: Volume level slider + On/Off toggle button
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(PaperCream)
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = copy.musicVolumeLabel,
+                        color = InkNavy,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp
+                    )
+                    Text(
+                        text = if (settings.musicEnabled) "${(settings.musicVolume * 100f).toInt()}%" else copy.off,
+                        color = if (settings.musicEnabled) CoralAction else InkMuted,
+                        fontWeight = FontWeight.Black,
+                        fontSize = 11.sp
+                    )
+                }
+                Slider(
+                    value = settings.musicVolume,
+                    onValueChange = { v ->
+                        onSettingsChanged(settings.copy(musicVolume = v.coerceIn(0f, 1f), musicEnabled = v > 0.01f))
+                    },
+                    valueRange = 0f..1f,
+                    colors = SliderDefaults.colors(thumbColor = InkNavy, activeTrackColor = SignalAmber)
+                )
+                TactileButton(
+                    label = "${copy.musicVolumeLabel}: ${if (settings.musicEnabled) copy.on else copy.off}",
+                    bgColor = if (settings.musicEnabled) SignalAmber else Color(0xFFD9D1C3),
+                    lipColor = if (settings.musicEnabled) SignalAmberDark else Color(0xFFB5AC9E),
+                    textColor = InkNavy,
+                    fontSize = 11,
+                    onClick = { onSettingsChanged(settings.copy(musicEnabled = !settings.musicEnabled)) },
+                    modifier = Modifier.fillMaxWidth().height(36.dp)
+                )
+            }
+        }
+
+        if (showMusicList) {
+            MusicListModal(
+                copy = copy,
+                selectedTrackId = settings.selectedMusicTrackId,
+                onSelectTrack = { trackId ->
+                    onSettingsChanged(settings.copy(selectedMusicTrackId = trackId, musicEnabled = true))
+                    showMusicList = false
+                },
+                onClose = { showMusicList = false }
+            )
+        }
+
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Box(Modifier.weight(1f)) {
                 SettingToggleRow(copy.sound, if (settings.soundEnabled) copy.on else copy.off, settings.soundEnabled) {
@@ -2424,6 +2515,92 @@ private fun SettingsControlsBlock(
                 SettingToggleRow(copy.haptics, if (settings.hapticsEnabled) copy.on else copy.off, settings.hapticsEnabled) {
                     onSettingsChanged(settings.copy(hapticsEnabled = !settings.hapticsEnabled))
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MusicListModal(
+    copy: LocalizedText,
+    selectedTrackId: String,
+    onSelectTrack: (String) -> Unit,
+    onClose: () -> Unit
+) {
+    androidx.compose.ui.window.Dialog(onDismissRequest = onClose) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .shadow(16.dp, RoundedCornerShape(20.dp))
+                .clip(RoundedCornerShape(20.dp))
+                .background(PaperCream)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(InkNavy)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = copy.musicListButton,
+                    color = Color.White,
+                    fontWeight = FontWeight.Black,
+                    fontSize = 15.sp,
+                    letterSpacing = 1.2.sp
+                )
+                Text(
+                    text = "${com.cityline.game.audio.MusicCatalog.tracks.size}",
+                    color = SignalAmber,
+                    fontWeight = FontWeight.Black,
+                    fontSize = 13.sp
+                )
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(340.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val isAuto = selectedTrackId == com.cityline.game.audio.MusicCatalog.AUTO_TRACK_ID
+                TactileButton(
+                    label = if (isAuto) "●  ${copy.musicAutoPlaylist}" else copy.musicAutoPlaylist,
+                    bgColor = if (isAuto) SignalAmber else PaperSurface,
+                    lipColor = if (isAuto) SignalAmberDark else Color(0xFFC5BAA8),
+                    textColor = InkNavy,
+                    fontSize = 12,
+                    onClick = { onSelectTrack(com.cityline.game.audio.MusicCatalog.AUTO_TRACK_ID) },
+                    modifier = Modifier.fillMaxWidth().height(42.dp)
+                )
+
+                com.cityline.game.audio.MusicCatalog.tracks.forEachIndexed { idx, track ->
+                    val sel = selectedTrackId == track.id
+                    TactileButton(
+                        label = "${idx + 1}.  ${track.displayTitle}",
+                        bgColor = if (sel) SignalAmber else PaperSurface,
+                        lipColor = if (sel) SignalAmberDark else Color(0xFFC5BAA8),
+                        textColor = InkNavy,
+                        fontSize = 12,
+                        onClick = { onSelectTrack(track.id) },
+                        modifier = Modifier.fillMaxWidth().height(42.dp)
+                    )
+                }
+            }
+
+            Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp)) {
+                TactileButton(
+                    label = copy.close,
+                    bgColor = InkNavy,
+                    lipColor = Color(0xFF0D1622),
+                    textColor = Color.White,
+                    fontSize = 13,
+                    onClick = onClose,
+                    modifier = Modifier.fillMaxWidth().height(44.dp)
+                )
             }
         }
     }

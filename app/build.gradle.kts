@@ -14,8 +14,8 @@ android {
         applicationId = "com.alpha_platform.cityline.game"
         minSdk = 26
         targetSdk = 35
-        versionCode = 14
-        versionName = "2.7.1-fixes-onboarding"
+        versionCode = 15
+        versionName = "2.7.2-music"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -78,6 +78,10 @@ android {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
+    }
+
+    androidResources {
+        noCompress += listOf("mp3", "m4a")
     }
 }
 

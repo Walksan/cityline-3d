@@ -555,6 +555,10 @@ class CitylineGameTest {
             assertTrue(c.onboardingStart.isNotBlank())
             assertTrue(c.pilotProfileLabel.isNotBlank())
             assertTrue(c.editProfile.isNotBlank())
+            assertTrue(c.musicAudioSettingsTitle.isNotBlank())
+            assertTrue(c.musicListButton.isNotBlank())
+            assertTrue(c.musicVolumeLabel.isNotBlank())
+            assertTrue(c.musicAutoPlaylist.isNotBlank())
         }
     }
 

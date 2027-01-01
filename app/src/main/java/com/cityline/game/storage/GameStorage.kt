@@ -254,7 +254,10 @@ class GameStorage(context: Context) {
             steeringSensitivity = prefs.getFloat("steer_sens", 1.0f).coerceIn(0.6f, 1.8f),
             showTelemetry = prefs.getBoolean("show_telemetry", true),
             soundEnabled = prefs.getBoolean("sound_enabled", true),
-            hapticsEnabled = prefs.getBoolean("haptics_enabled", true)
+            hapticsEnabled = prefs.getBoolean("haptics_enabled", true),
+            musicEnabled = prefs.getBoolean("music_enabled", true),
+            musicVolume = prefs.getFloat("music_volume", 0.7f).coerceIn(0f, 1f),
+            selectedMusicTrackId = prefs.getString("selected_music_track", "auto") ?: "auto"
         )
     }
 
@@ -267,6 +270,9 @@ class GameStorage(context: Context) {
             .putBoolean("show_telemetry", settings.showTelemetry)
             .putBoolean("sound_enabled", settings.soundEnabled)
             .putBoolean("haptics_enabled", settings.hapticsEnabled)
+            .putBoolean("music_enabled", settings.musicEnabled)
+            .putFloat("music_volume", settings.musicVolume.coerceIn(0f, 1f))
+            .putString("selected_music_track", settings.selectedMusicTrackId)
             .commit()
     }
 

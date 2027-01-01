@@ -119,6 +119,10 @@ data class LocalizedText(
     val onboardingStart: String,
     val pilotProfileLabel: String,
     val editProfile: String,
+    val musicAudioSettingsTitle: String,
+    val musicListButton: String,
+    val musicVolumeLabel: String,
+    val musicAutoPlaylist: String,
     val universeNames: Map<UniverseId, String>,
     val cityNames: Map<CityId, String>,
     val zoneNames: Map<DistrictZone, String>,
@@ -219,6 +223,10 @@ object GameStrings {
         onboardingStart = "OYUNA BAŞLA",
         pilotProfileLabel = "PİLOT PROFİLİ",
         editProfile = "DÜZENLE",
+        musicAudioSettingsTitle = "MÜZİK SES AYARLARI",
+        musicListButton = "MÜZİK LİSTESİ",
+        musicVolumeLabel = "SES SEVİYESİ",
+        musicAutoPlaylist = "Otomatik Liste (Sırayla)",
         universeNames = mapOf(
             UniverseId.EARTH to "DÜNYA",
             UniverseId.BLOCK_WORLD to "BLOK EVRENİ"
@@ -424,6 +432,10 @@ object GameStrings {
         onboardingStart = "START PLAYING",
         pilotProfileLabel = "PILOT PROFILE",
         editProfile = "EDIT",
+        musicAudioSettingsTitle = "MUSIC AUDIO SETTINGS",
+        musicListButton = "MUSIC LIST",
+        musicVolumeLabel = "VOLUME LEVEL",
+        musicAutoPlaylist = "Auto Playlist",
         universeNames = mapOf(
             UniverseId.EARTH to "EARTH",
             UniverseId.BLOCK_WORLD to "BLOCK REALM"
@@ -629,6 +641,10 @@ object GameStrings {
         onboardingStart = "SPIEL STARTEN",
         pilotProfileLabel = "PILOTENPROFIL",
         editProfile = "ÄNDERN",
+        musicAudioSettingsTitle = "MUSIK-AUDIO-EINSTELLUNGEN",
+        musicListButton = "MUSIKLISTE",
+        musicVolumeLabel = "LAUTSTÄRKE",
+        musicAutoPlaylist = "Auto-Wiedergabe",
         universeNames = mapOf(
             UniverseId.EARTH to "ERDE",
             UniverseId.BLOCK_WORLD to "BLOCK-WELT"
@@ -834,6 +850,10 @@ object GameStrings {
         onboardingStart = "EMPEZAR A JUGAR",
         pilotProfileLabel = "PERFIL DE PILOTO",
         editProfile = "EDITAR",
+        musicAudioSettingsTitle = "AJUSTES DE MÚSICA",
+        musicListButton = "LISTA DE MÚSICA",
+        musicVolumeLabel = "VOLUMEN",
+        musicAutoPlaylist = "Lista Automática",
         universeNames = mapOf(
             UniverseId.EARTH to "TIERRA",
             UniverseId.BLOCK_WORLD to "REINO BLOQUE"

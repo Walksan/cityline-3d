@@ -103,7 +103,10 @@ data class GameSettings(
     val steeringSensitivity: Float = 1.0f,
     val showTelemetry: Boolean = true,
     val soundEnabled: Boolean = true,
-    val hapticsEnabled: Boolean = true
+    val hapticsEnabled: Boolean = true,
+    val musicEnabled: Boolean = true,
+    val musicVolume: Float = 0.7f,
+    val selectedMusicTrackId: String = "auto"
 )
 
 enum class MissionKind {

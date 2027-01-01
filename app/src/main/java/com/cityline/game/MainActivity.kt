@@ -19,6 +19,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import com.cityline.game.audio.MusicEngine
 import com.cityline.game.audio.SoundEngine
 import com.cityline.game.engine.GameEngine
 import com.cityline.game.i18n.AppLanguage
@@ -41,6 +42,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var storage: GameStorage
     private lateinit var engine: GameEngine
     private lateinit var soundEngine: SoundEngine
+    private lateinit var musicEngine: MusicEngine
     private var glView: City3DGLSurfaceView? = null
     private val updateExecutor = Executors.newSingleThreadExecutor()
     private val saveExecutor = Executors.newSingleThreadExecutor()
@@ -70,6 +72,14 @@ class MainActivity : ComponentActivity() {
         checkForUpdates(manual = false)
 
         soundEngine = SoundEngine().apply { enabled = settingsState.soundEnabled }
+        musicEngine = MusicEngine(applicationContext).apply {
+            applySettings(
+                musicEnabled = settingsState.musicEnabled,
+                musicVolume = settingsState.musicVolume,
+                trackId = settingsState.selectedMusicTrackId
+            )
+            startIfEnabled()
+        }
         engine = GameEngine().apply {
             loadProfile(profileState)
             applySettings(settingsState)
@@ -172,6 +182,11 @@ class MainActivity : ComponentActivity() {
                         settingsState = updated
                         storage.saveSettings(updated)
                         soundEngine.enabled = updated.soundEnabled
+                        musicEngine.applySettings(
+                            musicEnabled = updated.musicEnabled,
+                            musicVolume = updated.musicVolume,
+                            trackId = updated.selectedMusicTrackId
+                        )
                         glView?.runOnEngine { engine.applySettings(updated) }
                     },
                     onLanguageSelected = { lang ->
@@ -314,6 +329,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         soundEngine.onResume()
+        musicEngine.onResume()
         glView?.onResume()
         val pending = pendingInstallApk
         if (pending != null && pending.exists() && packageManager.canRequestPackageInstalls()) {
@@ -328,6 +344,7 @@ class MainActivity : ComponentActivity() {
     override fun onPause() {
         super.onPause()
         soundEngine.onPause()
+        musicEngine.onPause()
         engine.flushActiveRunHighScore()
         storage.saveProfile(engine.profile)
         if (engine.phase == GamePhase.PLAYING) {
@@ -349,5 +366,6 @@ class MainActivity : ComponentActivity() {
         saveExecutor.shutdownNow()
         glView?.releaseGl()
         soundEngine.release()
+        musicEngine.release()
     }
 }
