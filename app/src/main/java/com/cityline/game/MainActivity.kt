@@ -28,6 +28,7 @@ import com.cityline.game.model.GameSettings
 import com.cityline.game.model.HudSnapshot
 import com.cityline.game.model.PlayerProfile
 import com.cityline.game.storage.GameStorage
+import com.cityline.game.ui.AlphaPlatformSplashOverlay
 import com.cityline.game.ui.City3DGLSurfaceView
 import com.cityline.game.ui.CitylineUiLayer
 
@@ -42,6 +43,7 @@ class MainActivity : ComponentActivity() {
     private var profileState by mutableStateOf(PlayerProfile())
     private var settingsState by mutableStateOf(GameSettings())
     private var languageState by mutableStateOf(AppLanguage.TR)
+    private var showSplash by mutableStateOf(true)
 
     private fun currentEpochDay(): Long = System.currentTimeMillis() / 86_400_000L
 
@@ -155,6 +157,12 @@ class MainActivity : ComponentActivity() {
                         storage.language = lang
                     }
                 )
+
+                if (showSplash) {
+                    AlphaPlatformSplashOverlay(
+                        onFinished = { showSplash = false }
+                    )
+                }
             }
         }
     }
