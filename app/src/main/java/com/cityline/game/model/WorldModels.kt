@@ -407,7 +407,13 @@ data class HudSnapshot(
     val isNewRecord: Boolean = false,
     val crashUiReady: Boolean = true,
     val speedKmh: Int = 58,
-    val fps: Int = 60
+    val fps: Int = 60,
+    val ghostActive: Boolean = false,
+    val ghostDeltaMeters: Int = 0,
+    val dailyChallengeActive: Boolean = false,
+    val dailyChallengeTargetMeters: Int = 0,
+    val dailyChallengeCompleted: Boolean = false,
+    val dailyChallengeReward: Int = 0
 )
 
 enum class GameEvent {

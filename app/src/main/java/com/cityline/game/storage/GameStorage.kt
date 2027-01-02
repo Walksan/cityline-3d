@@ -5,7 +5,10 @@ import com.cityline.game.i18n.AppLanguage
 import com.cityline.game.model.AchievementId
 import com.cityline.game.model.CameraMode
 import com.cityline.game.model.CityId
+import com.cityline.game.model.CraftPaintPreset
 import com.cityline.game.model.GameSettings
+import com.cityline.game.model.GhostReplay
+import com.cityline.game.model.GhostReplayCodec
 import com.cityline.game.model.GraphicsQuality
 import com.cityline.game.model.HoverCraftModel
 import com.cityline.game.model.MissionFactory
@@ -13,6 +16,7 @@ import com.cityline.game.model.MissionItem
 import com.cityline.game.model.MissionKind
 import com.cityline.game.model.PlayerProfile
 import com.cityline.game.model.RunRecord
+import com.cityline.game.model.ThrusterGlowPreset
 import com.cityline.game.model.UpgradeId
 import org.json.JSONArray
 import org.json.JSONObject
@@ -40,11 +44,22 @@ object ProfileCodec {
         obj.put("unlocked_cities", profile.unlockedCitiesCount)
         obj.put("mission_set_level", profile.missionSetLevel)
         obj.put("selected_craft", profile.selectedCraft.id)
+        obj.put("selected_paint", profile.selectedPaint.id)
+        obj.put("selected_glow", profile.selectedThrusterGlow.id)
         obj.put("last_daily_day", profile.lastDailyGiftDay)
+        obj.put("last_daily_challenge_day", profile.lastDailyChallengeDay)
 
         val craftsArr = JSONArray()
         profile.unlockedCrafts.forEach { craftsArr.put(it.id) }
         obj.put("unlocked_crafts", craftsArr)
+
+        val paintsArr = JSONArray()
+        profile.unlockedPaints.forEach { paintsArr.put(it.id) }
+        obj.put("unlocked_paints", paintsArr)
+
+        val glowsArr = JSONArray()
+        profile.unlockedThrusterGlows.forEach { glowsArr.put(it.id) }
+        obj.put("unlocked_glows", glowsArr)
 
         val achArr = JSONArray()
         profile.claimedAchievements.forEach { achArr.put(it.name) }
@@ -110,6 +125,24 @@ object ProfileCodec {
         }
         val selected = HoverCraftModel.fromId(obj.optString("selected_craft", HoverCraftModel.VORTEX.id))
 
+        val paintsSet = mutableSetOf(CraftPaintPreset.FACTORY, CraftPaintPreset.CRIMSON_ALPHA)
+        val paintsArr = obj.optJSONArray("unlocked_paints")
+        if (paintsArr != null) {
+            for (i in 0 until paintsArr.length()) {
+                paintsSet.add(CraftPaintPreset.fromId(paintsArr.optString(i)))
+            }
+        }
+        val selectedPaint = CraftPaintPreset.fromId(obj.optString("selected_paint", CraftPaintPreset.FACTORY.id))
+
+        val glowsSet = mutableSetOf(ThrusterGlowPreset.STOCK, ThrusterGlowPreset.ICE_CYAN)
+        val glowsArr = obj.optJSONArray("unlocked_glows")
+        if (glowsArr != null) {
+            for (i in 0 until glowsArr.length()) {
+                glowsSet.add(ThrusterGlowPreset.fromId(glowsArr.optString(i)))
+            }
+        }
+        val selectedGlow = ThrusterGlowPreset.fromId(obj.optString("selected_glow", ThrusterGlowPreset.STOCK.id))
+
         val claimed = mutableSetOf<AchievementId>()
         val achArr = obj.optJSONArray("claimed_achievements")
         if (achArr != null) {
@@ -155,15 +188,20 @@ object ProfileCodec {
             upgrades = upgrades,
             unlockedCrafts = craftsSet,
             selectedCraft = if (selected in craftsSet) selected else HoverCraftModel.VORTEX,
+            unlockedPaints = paintsSet,
+            selectedPaint = if (selectedPaint in paintsSet) selectedPaint else CraftPaintPreset.FACTORY,
+            unlockedThrusterGlows = glowsSet,
+            selectedThrusterGlow = if (selectedGlow in glowsSet) selectedGlow else ThrusterGlowPreset.STOCK,
             claimedAchievements = claimed,
             topRuns = topRuns.sortedByDescending { it.score }.take(5),
-            lastDailyGiftDay = obj.optLong("last_daily_day", 0L)
+            lastDailyGiftDay = obj.optLong("last_daily_day", 0L),
+            lastDailyChallengeDay = obj.optLong("last_daily_challenge_day", 0L)
         )
     }.getOrNull()
 
     /**
      * Lossless merge of two profile snapshots (e.g., SharedPreferences + JSON backup).
-     * Never loses high scores, top records, unlocked crafts, upgrades, or pilot identity!
+     * Never loses high scores, top records, unlocked crafts, paints, upgrades, or pilot identity!
      */
     fun mergeProfiles(primary: PlayerProfile, backup: PlayerProfile?): PlayerProfile {
         if (backup == null) return primary
@@ -182,6 +220,8 @@ object ProfileCodec {
             mergedRuns.maxOfOrNull { it.distanceMeters } ?: 0
         )
         val mergedCrafts = primary.unlockedCrafts + backup.unlockedCrafts + HoverCraftModel.VORTEX
+        val mergedPaints = primary.unlockedPaints + backup.unlockedPaints + CraftPaintPreset.FACTORY + CraftPaintPreset.CRIMSON_ALPHA
+        val mergedGlows = primary.unlockedThrusterGlows + backup.unlockedThrusterGlows + ThrusterGlowPreset.STOCK + ThrusterGlowPreset.ICE_CYAN
         val mergedUpgrades = UpgradeId.entries.associateWith { id ->
             maxOf(primary.upgrades[id] ?: 1, backup.upgrades[id] ?: 1).coerceIn(1, id.maxLevel)
         }
@@ -200,6 +240,12 @@ object ProfileCodec {
         val age = if (primary.playerAge > 0) primary.playerAge else backup.playerAge
         val onboarded = primary.onboardingCompleted || backup.onboardingCompleted
         val selected = if (primary.selectedCraft in mergedCrafts) primary.selectedCraft else HoverCraftModel.VORTEX
+        val selPaint = if (primary.selectedPaint != CraftPaintPreset.FACTORY || backup.selectedPaint == CraftPaintPreset.FACTORY) {
+            if (primary.selectedPaint in mergedPaints) primary.selectedPaint else CraftPaintPreset.FACTORY
+        } else backup.selectedPaint
+        val selGlow = if (primary.selectedThrusterGlow != ThrusterGlowPreset.STOCK || backup.selectedThrusterGlow == ThrusterGlowPreset.STOCK) {
+            if (primary.selectedThrusterGlow in mergedGlows) primary.selectedThrusterGlow else ThrusterGlowPreset.STOCK
+        } else backup.selectedThrusterGlow
 
         return PlayerProfile(
             playerName = name,
@@ -219,9 +265,14 @@ object ProfileCodec {
             upgrades = mergedUpgrades,
             unlockedCrafts = mergedCrafts,
             selectedCraft = selected,
+            unlockedPaints = mergedPaints,
+            selectedPaint = selPaint,
+            unlockedThrusterGlows = mergedGlows,
+            selectedThrusterGlow = selGlow,
             claimedAchievements = primary.claimedAchievements + backup.claimedAchievements,
             topRuns = mergedRuns,
-            lastDailyGiftDay = maxOf(primary.lastDailyGiftDay, backup.lastDailyGiftDay)
+            lastDailyGiftDay = maxOf(primary.lastDailyGiftDay, backup.lastDailyGiftDay),
+            lastDailyChallengeDay = maxOf(primary.lastDailyChallengeDay, backup.lastDailyChallengeDay)
         )
     }
 }
@@ -231,6 +282,8 @@ class GameStorage(context: Context) {
     private val prefs = appCtx.getSharedPreferences("cityline_3d_prefs", Context.MODE_PRIVATE)
     private val backupFile = File(appCtx.filesDir, "cityline_profile_backup.json")
     private val backupTmpFile = File(appCtx.filesDir, "cityline_profile_backup.json.tmp")
+    private val ghostFile = File(appCtx.filesDir, "cityline_ghost_replay.txt")
+    private val ghostTmpFile = File(appCtx.filesDir, "cityline_ghost_replay.txt.tmp")
 
     var language: AppLanguage
         get() = AppLanguage.fromCode(prefs.getString("language", null))
@@ -257,7 +310,8 @@ class GameStorage(context: Context) {
             hapticsEnabled = prefs.getBoolean("haptics_enabled", true),
             musicEnabled = prefs.getBoolean("music_enabled", true),
             musicVolume = prefs.getFloat("music_volume", 0.7f).coerceIn(0f, 1f),
-            selectedMusicTrackId = prefs.getString("selected_music_track", "auto") ?: "auto"
+            selectedMusicTrackId = prefs.getString("selected_music_track", "auto") ?: "auto",
+            ghostEnabled = prefs.getBoolean("ghost_enabled", true)
         )
     }
 
@@ -273,7 +327,28 @@ class GameStorage(context: Context) {
             .putBoolean("music_enabled", settings.musicEnabled)
             .putFloat("music_volume", settings.musicVolume.coerceIn(0f, 1f))
             .putString("selected_music_track", settings.selectedMusicTrackId)
+            .putBoolean("ghost_enabled", settings.ghostEnabled)
             .commit()
+    }
+
+    @Synchronized
+    fun loadGhostReplay(): GhostReplay? = runCatching {
+        if (ghostFile.exists()) GhostReplayCodec.decode(ghostFile.readText()) else null
+    }.getOrNull()
+
+    @Synchronized
+    fun saveGhostReplay(replay: GhostReplay) {
+        runCatching {
+            val payload = GhostReplayCodec.encode(replay).toByteArray(Charsets.UTF_8)
+            FileOutputStream(ghostTmpFile).use { fos ->
+                fos.write(payload)
+                fos.flush()
+                runCatching { fos.fd.sync() }
+            }
+            if (!ghostTmpFile.renameTo(ghostFile)) {
+                ghostFile.writeBytes(payload)
+            }
+        }
     }
 
     @Synchronized
@@ -321,6 +396,22 @@ class GameStorage(context: Context) {
         val unlocked = unlockedRaw.map { HoverCraftModel.fromId(it) }.toSet() + HoverCraftModel.VORTEX
         val selected = HoverCraftModel.fromId(prefs.getString("selected_craft", HoverCraftModel.VORTEX.id))
 
+        val unlockedPaintsRaw = prefs.getStringSet(
+            "unlocked_paints",
+            setOf(CraftPaintPreset.FACTORY.id, CraftPaintPreset.CRIMSON_ALPHA.id)
+        ) ?: setOf(CraftPaintPreset.FACTORY.id, CraftPaintPreset.CRIMSON_ALPHA.id)
+        val unlockedPaints = unlockedPaintsRaw.map { CraftPaintPreset.fromId(it) }.toSet() +
+            CraftPaintPreset.FACTORY + CraftPaintPreset.CRIMSON_ALPHA
+        val selectedPaint = CraftPaintPreset.fromId(prefs.getString("selected_paint", CraftPaintPreset.FACTORY.id))
+
+        val unlockedGlowsRaw = prefs.getStringSet(
+            "unlocked_glows",
+            setOf(ThrusterGlowPreset.STOCK.id, ThrusterGlowPreset.ICE_CYAN.id)
+        ) ?: setOf(ThrusterGlowPreset.STOCK.id, ThrusterGlowPreset.ICE_CYAN.id)
+        val unlockedGlows = unlockedGlowsRaw.map { ThrusterGlowPreset.fromId(it) }.toSet() +
+            ThrusterGlowPreset.STOCK + ThrusterGlowPreset.ICE_CYAN
+        val selectedGlow = ThrusterGlowPreset.fromId(prefs.getString("selected_glow", ThrusterGlowPreset.STOCK.id))
+
         val claimedRaw = prefs.getStringSet("claimed_achievements", emptySet()) ?: emptySet()
         val claimed = claimedRaw.mapNotNull { name ->
             runCatching { AchievementId.valueOf(name) }.getOrNull()
@@ -360,9 +451,14 @@ class GameStorage(context: Context) {
             upgrades = upgrades,
             unlockedCrafts = unlocked,
             selectedCraft = if (selected in unlocked) selected else HoverCraftModel.VORTEX,
+            unlockedPaints = unlockedPaints,
+            selectedPaint = if (selectedPaint in unlockedPaints) selectedPaint else CraftPaintPreset.FACTORY,
+            unlockedThrusterGlows = unlockedGlows,
+            selectedThrusterGlow = if (selectedGlow in unlockedGlows) selectedGlow else ThrusterGlowPreset.STOCK,
             claimedAchievements = claimed,
             topRuns = topRuns,
-            lastDailyGiftDay = prefs.getLong("last_daily_day", 0L)
+            lastDailyGiftDay = prefs.getLong("last_daily_day", 0L),
+            lastDailyChallengeDay = prefs.getLong("last_daily_challenge_day", 0L)
         )
     }
 
@@ -383,8 +479,13 @@ class GameStorage(context: Context) {
             .putInt("mission_set_level", profile.missionSetLevel)
             .putStringSet("unlocked_crafts", profile.unlockedCrafts.map { it.id }.toSet())
             .putString("selected_craft", profile.selectedCraft.id)
+            .putStringSet("unlocked_paints", profile.unlockedPaints.map { it.id }.toSet())
+            .putString("selected_paint", profile.selectedPaint.id)
+            .putStringSet("unlocked_glows", profile.unlockedThrusterGlows.map { it.id }.toSet())
+            .putString("selected_glow", profile.selectedThrusterGlow.id)
             .putStringSet("claimed_achievements", profile.claimedAchievements.map { it.name }.toSet())
             .putLong("last_daily_day", profile.lastDailyGiftDay)
+            .putLong("last_daily_challenge_day", profile.lastDailyChallengeDay)
 
         profile.missions.forEachIndexed { idx, m ->
             editor.putString("m_${idx}_kind", m.kind.name)

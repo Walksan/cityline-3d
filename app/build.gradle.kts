@@ -14,8 +14,8 @@ android {
         applicationId = "com.alpha_platform.cityline.game"
         minSdk = 26
         targetSdk = 35
-        versionCode = 16
-        versionName = "2.7.3-music-meta"
+        versionCode = 17
+        versionName = "2.8.0-ghost-paint-daily"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

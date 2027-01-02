@@ -85,6 +85,53 @@ enum class HoverCraftModel(
     }
 }
 
+/**
+ * Live 3D Paint Studio finishes (tints PBR hover-craft hull in both 3D Hangar and in-run!).
+ */
+enum class CraftPaintPreset(
+    val id: String,
+    val cost: Int,
+    val tintHex: Int,
+    val swatchHex: Int
+) {
+    FACTORY("factory", 0, 0xFFFFFFFF.toInt(), 0xFFE8EEF5.toInt()),
+    CRIMSON_ALPHA("crimson_alpha", 0, 0xFFFF6B73.toInt(), 0xFFE63946.toInt()),
+    COBALT_AERO("cobalt_aero", 80, 0xFF6CD4FF.toInt(), 0xFF219EBC.toInt()),
+    EMERALD_PULSE("emerald_pulse", 100, 0xFF5CE6B0.toInt(), 0xFF10B981.toInt()),
+    SOLAR_GOLD("solar_gold", 140, 0xFFFFDC73.toInt(), 0xFFFFB703.toInt()),
+    NEON_VIOLET("neon_violet", 160, 0xFFD49BFF.toInt(), 0xFF8B5CF6.toInt()),
+    STEALTH_TITAN("stealth_titan", 180, 0xFF8FA0B8.toInt(), 0xFF334155.toInt()),
+    HYPER_CORAL("hyper_coral", 220, 0xFFFF935C.toInt(), 0xFFFF5A1F.toInt());
+
+    companion object {
+        fun fromId(id: String?): CraftPaintPreset =
+            entries.firstOrNull { it.id == id } ?: FACTORY
+    }
+}
+
+/**
+ * Live 3D Thruster & Repulsor Glow presets (colors twin jet flames, ground aura, and Hangar ring!).
+ */
+enum class ThrusterGlowPreset(
+    val id: String,
+    val cost: Int,
+    val glowHex: Int?
+) {
+    STOCK("stock", 0, null),
+    ICE_CYAN("ice_cyan", 0, 0xFF38BDF8.toInt()),
+    SOLAR_AMBER("solar_amber", 60, 0xFFFFB703.toInt()),
+    PLASMA_MAGENTA("plasma_magenta", 90, 0xFFFF3CAC.toInt()),
+    EMERALD_ION("emerald_ion", 90, 0xFF10B981.toInt()),
+    CRIMSON_FLAME("crimson_flame", 120, 0xFFFF3B30.toInt());
+
+    fun resolveFor(craft: HoverCraftModel): Int = glowHex ?: craft.thrusterColor
+
+    companion object {
+        fun fromId(id: String?): ThrusterGlowPreset =
+            entries.firstOrNull { it.id == id } ?: STOCK
+    }
+}
+
 enum class GraphicsQuality {
     LOW,
     MEDIUM,
@@ -106,7 +153,8 @@ data class GameSettings(
     val hapticsEnabled: Boolean = true,
     val musicEnabled: Boolean = true,
     val musicVolume: Float = 0.7f,
-    val selectedMusicTrackId: String = "auto"
+    val selectedMusicTrackId: String = "auto",
+    val ghostEnabled: Boolean = true
 )
 
 enum class MissionKind {
@@ -170,6 +218,115 @@ enum class AchievementId(val target: Int, val rewardCoins: Int) {
 }
 
 /**
+ * Compact 3D Ghost Replay sample recorded during a run so you can race your own best run!
+ */
+data class GhostSample(
+    val timeSec: Float,
+    val distanceMeters: Float,
+    val x: Float,
+    val y: Float,
+    val bank: Float,
+    val sliding: Boolean
+)
+
+data class GhostReplay(
+    val bestScore: Int,
+    val bestDistanceMeters: Int,
+    val craft: HoverCraftModel,
+    val samples: List<GhostSample>
+)
+
+object GhostReplayCodec {
+    fun encode(replay: GhostReplay): String {
+        val sb = StringBuilder(replay.samples.size * 28 + 48)
+        sb.append("G1|")
+            .append(replay.bestScore).append('|')
+            .append(replay.bestDistanceMeters).append('|')
+            .append(replay.craft.id).append('\n')
+        for (s in replay.samples) {
+            sb.append((s.timeSec * 100f).toInt()).append(',')
+                .append((s.distanceMeters * 10f).toInt()).append(',')
+                .append((s.x * 1000f).toInt()).append(',')
+                .append((s.y * 1000f).toInt()).append(',')
+                .append((s.bank * 100f).toInt()).append(',')
+                .append(if (s.sliding) '1' else '0').append('\n')
+        }
+        return sb.toString()
+    }
+
+    fun decode(raw: String): GhostReplay? = runCatching {
+        val lines = raw.lineSequence().filter { it.isNotBlank() }.toList()
+        if (lines.size < 3) return null
+        val header = lines[0].split('|')
+        if (header.size < 4 || header[0] != "G1") return null
+        val bestScore = header[1].toIntOrNull() ?: return null
+        val bestDist = header[2].toIntOrNull() ?: return null
+        val craft = HoverCraftModel.fromId(header[3])
+        val samples = ArrayList<GhostSample>(lines.size - 1)
+        for (i in 1 until lines.size) {
+            val parts = lines[i].split(',')
+            if (parts.size < 6) continue
+            samples.add(
+                GhostSample(
+                    timeSec = (parts[0].toIntOrNull() ?: 0) / 100f,
+                    distanceMeters = (parts[1].toIntOrNull() ?: 0) / 10f,
+                    x = (parts[2].toIntOrNull() ?: 0) / 1000f,
+                    y = (parts[3].toIntOrNull() ?: 0) / 1000f,
+                    bank = (parts[4].toIntOrNull() ?: 0) / 100f,
+                    sliding = parts[5] == "1"
+                )
+            )
+        }
+        if (samples.size < 2) return null
+        GhostReplay(bestScore, bestDist, craft, samples)
+    }.getOrNull()
+}
+
+/**
+ * Deterministic Daily Route Challenge: fixed seed, city/universe, featured disaster/event, and coin bounty!
+ */
+data class DailyChallengeSpec(
+    val epochDay: Long,
+    val seed: Long,
+    val universe: UniverseId,
+    val startCity: CityId,
+    val featuredEvent: RandomEventType,
+    val targetDistanceMeters: Int,
+    val rewardCoins: Int = 250
+)
+
+object DailyChallengeFactory {
+    private val showcaseEvents = listOf(
+        RandomEventType.FLASH_FLOOD,
+        RandomEventType.EARTHQUAKE,
+        RandomEventType.DRONE_PURSUIT,
+        RandomEventType.RAIN_STORM,
+        RandomEventType.TAILWIND_SURGE,
+        RandomEventType.CITY_BLACKOUT
+    )
+
+    fun forDay(epochDay: Long): DailyChallengeSpec {
+        val day = epochDay.coerceAtLeast(1L)
+        val seed = day * 7919L + 104729L
+        val hash = ((day * 2654435761L) ushr 16) and 0x7FFFFFFFL
+        val isBlockDay = (day % 4L == 0L)
+        val universe = if (isBlockDay) UniverseId.BLOCK_WORLD else UniverseId.EARTH
+        val city = CityId.entries[(hash % CityId.entries.size).toInt()]
+        val event = showcaseEvents[((hash / 7L) % showcaseEvents.size).toInt()]
+        val targetDist = 520 + ((hash / 13L) % 6L).toInt() * 60
+        return DailyChallengeSpec(
+            epochDay = day,
+            seed = seed,
+            universe = universe,
+            startCity = city,
+            featuredEvent = event,
+            targetDistanceMeters = targetDist,
+            rewardCoins = 250
+        )
+    }
+}
+
+/**
  * Top local leaderboard record entry.
  */
 data class RunRecord(
@@ -197,11 +354,19 @@ data class PlayerProfile(
     val upgrades: Map<UpgradeId, Int> = UpgradeId.entries.associateWith { 1 },
     val unlockedCrafts: Set<HoverCraftModel> = setOf(HoverCraftModel.VORTEX),
     val selectedCraft: HoverCraftModel = HoverCraftModel.VORTEX,
+    val unlockedPaints: Set<CraftPaintPreset> = setOf(CraftPaintPreset.FACTORY, CraftPaintPreset.CRIMSON_ALPHA),
+    val selectedPaint: CraftPaintPreset = CraftPaintPreset.FACTORY,
+    val unlockedThrusterGlows: Set<ThrusterGlowPreset> = setOf(ThrusterGlowPreset.STOCK, ThrusterGlowPreset.ICE_CYAN),
+    val selectedThrusterGlow: ThrusterGlowPreset = ThrusterGlowPreset.STOCK,
     val claimedAchievements: Set<AchievementId> = emptySet(),
     val topRuns: List<RunRecord> = emptyList(),
-    val lastDailyGiftDay: Long = 0L
+    val lastDailyGiftDay: Long = 0L,
+    val lastDailyChallengeDay: Long = 0L
 ) {
     val baseMultiplier: Int get() = missionSetLevel.coerceAtLeast(1)
+
+    fun activeThrusterHex(craft: HoverCraftModel = selectedCraft): Int =
+        selectedThrusterGlow.resolveFor(craft)
 
     fun achievementProgress(id: AchievementId): Int = when (id) {
         AchievementId.FIRST_FLIGHT -> totalRunsCompleted

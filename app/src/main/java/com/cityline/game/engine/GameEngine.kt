@@ -10,12 +10,16 @@ import com.cityline.game.model.Cities
 import com.cityline.game.model.CityId
 import com.cityline.game.model.CityPalette
 import com.cityline.game.model.Coin
+import com.cityline.game.model.CraftPaintPreset
 import com.cityline.game.model.CrashPhysicsState
+import com.cityline.game.model.DailyChallengeSpec
 import com.cityline.game.model.DimensionPortal
 import com.cityline.game.model.DistrictZone
 import com.cityline.game.model.GameEvent
 import com.cityline.game.model.GamePhase
 import com.cityline.game.model.GameSettings
+import com.cityline.game.model.GhostReplay
+import com.cityline.game.model.GhostSample
 import com.cityline.game.model.HoverCraftModel
 import com.cityline.game.model.HudSnapshot
 import com.cityline.game.model.ImpactBurstKind
@@ -37,6 +41,7 @@ import com.cityline.game.model.RunRecord
 import com.cityline.game.model.SkyRing
 import com.cityline.game.model.StreetBuilding
 import com.cityline.game.model.StreetProp
+import com.cityline.game.model.ThrusterGlowPreset
 import com.cityline.game.model.TrailPoint
 import com.cityline.game.model.TreasureDrone
 import com.cityline.game.model.UniverseId
@@ -67,9 +72,12 @@ import kotlin.random.Random
  * - Persistent Achievements & Top-5 Local Leaderboard
  */
 class GameEngine(
-    private val random: Random = Random.Default,
-    private val puzzleGenerator: PuzzleGenerator = PuzzleGenerator(random)
+    initialRandom: Random = Random.Default,
+    private val puzzleGenerator: PuzzleGenerator = PuzzleGenerator(initialRandom)
 ) {
+    private val baseRandom: Random = initialRandom
+    private var random: Random = initialRandom
+
     companion object {
         const val PLAYER_MAX_X = 0.84f
         const val PLAYER_HALF_WIDTH = 0.16f
@@ -111,14 +119,48 @@ class GameEngine(
     val crashState = CrashPhysicsState()
     val pendingImpactEvents = ArrayDeque<PhysicsImpactEvent>()
 
-    // Live 3D Hangar Showcase turntable state!
+    // Live 3D Hangar Showcase turntable & Paint Studio state!
     var hangarShowcaseActive: Boolean = false
         private set
     var hangarPreviewCraft: HoverCraftModel = HoverCraftModel.VORTEX
         private set
+    var hangarPreviewPaint: CraftPaintPreset = CraftPaintPreset.FACTORY
+        private set
+    var hangarPreviewGlow: ThrusterGlowPreset = ThrusterGlowPreset.STOCK
+        private set
     var hangarYawDeg: Float = 28f
         private set
     private var hangarYawVel: Float = 0f
+
+    // 3D Ghost Replay rival state (recorded from your best run and raced live in 3D!)
+    var savedGhostReplay: GhostReplay? = null
+        private set
+    var ghostVisible: Boolean = false
+        private set
+    var ghostX: Float = 0f
+        private set
+    var ghostY: Float = 0f
+        private set
+    var ghostZ: Float = 0f
+        private set
+    var ghostBank: Float = 0f
+        private set
+    var ghostSliding: Boolean = false
+        private set
+    var ghostCraft: HoverCraftModel = HoverCraftModel.VORTEX
+        private set
+    var ghostDeltaMeters: Int = 0
+        private set
+    private var runElapsedSec: Float = 0f
+    private var ghostSampleAccum: Float = 0f
+    private val ghostRecording = ArrayList<GhostSample>(256)
+
+    // Deterministic Daily Route Challenge state
+    var activeDailyChallenge: DailyChallengeSpec? = null
+        private set
+    var dailyChallengeCompletedThisRun: Boolean = false
+        private set
+    private var dailyChallengeEventTriggered: Boolean = false
 
     var activeTransitGate: ActiveTransitGate? = null
         private set
@@ -245,6 +287,7 @@ class GameEngine(
 
     var onEvent: ((GameEvent) -> Unit)? = null
     var onProfileChanged: ((PlayerProfile) -> Unit)? = null
+    var onGhostReplaySaved: ((GhostReplay) -> Unit)? = null
 
     init {
         refillZoneBag(exclude = DistrictZone.DOWNTOWN)
@@ -256,16 +299,24 @@ class GameEngine(
     fun loadProfile(loaded: PlayerProfile) {
         profile = loaded
         hangarPreviewCraft = loaded.selectedCraft
+        hangarPreviewPaint = loaded.selectedPaint
+        hangarPreviewGlow = loaded.selectedThrusterGlow
+    }
+
+    fun loadGhostReplay(replay: GhostReplay?) {
+        savedGhostReplay = replay
     }
 
     fun applySettings(newSettings: GameSettings) {
         settings = newSettings
     }
 
-    // --- 3D Hangar Interactive Showcase Controls ---
+    // --- 3D Hangar Interactive Showcase & Paint Studio Controls ---
     fun setHangarShowcase(active: Boolean, previewCraft: HoverCraftModel = profile.selectedCraft) {
         hangarShowcaseActive = active
         hangarPreviewCraft = previewCraft
+        hangarPreviewPaint = profile.selectedPaint
+        hangarPreviewGlow = profile.selectedThrusterGlow
         if (active) {
             hangarYawVel = 0f
         }
@@ -274,6 +325,16 @@ class GameEngine(
     fun setHangarPreviewCraft(craft: HoverCraftModel) {
         hangarPreviewCraft = craft
         hangarYawVel = 110f // Crisp showcase flourish spin when switching crafts!
+    }
+
+    fun setHangarPreviewPaint(paint: CraftPaintPreset) {
+        hangarPreviewPaint = paint
+        hangarYawVel = 70f
+    }
+
+    fun setHangarPreviewGlow(glow: ThrusterGlowPreset) {
+        hangarPreviewGlow = glow
+        hangarYawVel = -70f
     }
 
     fun spinHangarByDegrees(deltaDeg: Float) {
@@ -335,6 +396,48 @@ class GameEngine(
         return true
     }
 
+    fun selectOrPurchasePaint(paint: CraftPaintPreset): Boolean {
+        hangarPreviewPaint = paint
+        if (paint in profile.unlockedPaints) {
+            profile = profile.copy(selectedPaint = paint)
+            onProfileChanged?.invoke(profile)
+            return true
+        }
+        if (profile.walletCoins < paint.cost) return false
+        profile = profile.copy(
+            walletCoins = profile.walletCoins - paint.cost,
+            unlockedPaints = profile.unlockedPaints + paint,
+            selectedPaint = paint
+        )
+        onProfileChanged?.invoke(profile)
+        return true
+    }
+
+    fun selectOrPurchaseThrusterGlow(glow: ThrusterGlowPreset): Boolean {
+        hangarPreviewGlow = glow
+        if (glow in profile.unlockedThrusterGlows) {
+            profile = profile.copy(selectedThrusterGlow = glow)
+            onProfileChanged?.invoke(profile)
+            return true
+        }
+        if (profile.walletCoins < glow.cost) return false
+        profile = profile.copy(
+            walletCoins = profile.walletCoins - glow.cost,
+            unlockedThrusterGlows = profile.unlockedThrusterGlows + glow,
+            selectedThrusterGlow = glow
+        )
+        onProfileChanged?.invoke(profile)
+        return true
+    }
+
+    fun startDailyChallenge(spec: DailyChallengeSpec) {
+        random = Random(spec.seed)
+        startNewRun(startCity = spec.startCity, startUniverse = spec.universe, keepRandom = true)
+        activeDailyChallenge = spec
+        dailyChallengeCompletedThisRun = (profile.lastDailyChallengeDay >= spec.epochDay)
+        dailyChallengeEventTriggered = false
+    }
+
     fun updatePlayerIdentity(rawName: String, rawAge: Int) {
         val cleanName = rawName.trim().take(18)
         val clampedAge = rawAge.coerceIn(1, 60)
@@ -374,13 +477,32 @@ class GameEngine(
         seedCityScenery()
     }
 
-    fun startNewRun(startCity: CityId? = null, startUniverse: UniverseId = UniverseId.EARTH) {
+    fun startNewRun(
+        startCity: CityId? = null,
+        startUniverse: UniverseId = UniverseId.EARTH,
+        keepRandom: Boolean = false
+    ) {
         if ((phase == GamePhase.PAUSED || phase == GamePhase.REVIVE_OFFER || phase == GamePhase.PLAYING) && !runFinalized) {
             finalizeRunStats()
+        }
+        if (!keepRandom) {
+            random = baseRandom
+            activeDailyChallenge = null
+            dailyChallengeCompletedThisRun = false
+            dailyChallengeEventTriggered = false
         }
         runFinalized = false
         hangarShowcaseActive = false
         hangarPreviewCraft = profile.selectedCraft
+        hangarPreviewPaint = profile.selectedPaint
+        hangarPreviewGlow = profile.selectedThrusterGlow
+        runElapsedSec = 0f
+        ghostSampleAccum = 0f
+        ghostRecording.clear()
+        ghostRecording.add(GhostSample(0f, 0f, 0f, 0f, 0f, false))
+        ghostVisible = false
+        ghostDeltaMeters = 0
+        ghostCraft = savedGhostReplay?.craft ?: profile.selectedCraft
         phase = GamePhase.PLAYING
         currentUniverse = startUniverse
         portalWarpTimer = 0f
@@ -756,6 +878,32 @@ class GameEngine(
         val distDelta = dz * 0.48f
         roadScroll += dz
         distanceMeters += distDelta
+        runElapsedSec += dt
+
+        // 3D Ghost Replay: record compact samples & evaluate live holographic rival!
+        updateGhostRecordingAndPlayback(dt)
+
+        // Daily Route Challenge: launch featured event early and award bounty on crossing target distance!
+        activeDailyChallenge?.let { dc ->
+            if (!dailyChallengeEventTriggered && distanceMeters >= 55f && activeRandomEvent == null) {
+                dailyChallengeEventTriggered = true
+                startRandomEvent(dc.featuredEvent)
+            }
+            if (!dailyChallengeCompletedThisRun && distanceMeters >= dc.targetDistanceMeters) {
+                dailyChallengeCompletedThisRun = true
+                if (profile.lastDailyChallengeDay < dc.epochDay) {
+                    profile = profile.copy(
+                        walletCoins = profile.walletCoins + dc.rewardCoins,
+                        lastDailyChallengeDay = dc.epochDay
+                    )
+                    onProfileChanged?.invoke(profile)
+                }
+                score += 600f * effectiveMultiplier()
+                screenFlashAlpha = 0.35f
+                screenFlashColor = 0xFFFFD166.toInt()
+                onEvent?.invoke(GameEvent.MISSION_SET_COMPLETE)
+            }
+        }
 
         // Seamless district zone marching: ground shader split & scenery wraps share exact zoneTransitionZ
         if (spawningZone != currentZone) {
@@ -2349,6 +2497,89 @@ class GameEngine(
             topRuns = updatedRuns
         )
         onProfileChanged?.invoke(profile)
+
+        // Save 3D Ghost Replay when beating previous ghost or completing first solid run (>= 80m)
+        val prevGhost = savedGhostReplay
+        if (ghostRecording.size >= 4 && finalDist >= 80 &&
+            (prevGhost == null || finalScore >= prevGhost.bestScore || finalDist > prevGhost.bestDistanceMeters)
+        ) {
+            ghostRecording.add(
+                GhostSample(
+                    timeSec = runElapsedSec,
+                    distanceMeters = distanceMeters,
+                    x = player.x,
+                    y = player.y,
+                    bank = player.bankAngle,
+                    sliding = player.isSliding
+                )
+            )
+            val newGhost = GhostReplay(
+                bestScore = finalScore,
+                bestDistanceMeters = finalDist,
+                craft = profile.selectedCraft,
+                samples = ghostRecording.toList()
+            )
+            savedGhostReplay = newGhost
+            onGhostReplaySaved?.invoke(newGhost)
+        }
+    }
+
+    private fun updateGhostRecordingAndPlayback(dt: Float) {
+        ghostSampleAccum += dt
+        if (ghostSampleAccum >= 0.22f && ghostRecording.size < 650) {
+            ghostSampleAccum = 0f
+            ghostRecording.add(
+                GhostSample(
+                    timeSec = runElapsedSec,
+                    distanceMeters = distanceMeters,
+                    x = player.x,
+                    y = player.y,
+                    bank = player.bankAngle,
+                    sliding = player.isSliding
+                )
+            )
+        }
+
+        val replay = savedGhostReplay
+        if (!settings.ghostEnabled || replay == null || replay.samples.size < 2) {
+            ghostVisible = false
+            ghostDeltaMeters = 0
+            return
+        }
+
+        val samples = replay.samples
+        val last = samples.last()
+        if (runElapsedSec >= last.timeSec) {
+            // Player outlasted the ghost!
+            ghostDeltaMeters = (distanceMeters - last.distanceMeters).roundToInt()
+            ghostVisible = false
+            return
+        }
+
+        // Binary search for current time bracket
+        var lo = 0
+        var hi = samples.size - 1
+        while (lo + 1 < hi) {
+            val mid = (lo + hi) ushr 1
+            if (samples[mid].timeSec <= runElapsedSec) lo = mid else hi = mid
+        }
+        val a = samples[lo]
+        val b = samples[hi]
+        val span = (b.timeSec - a.timeSec).coerceAtLeast(0.001f)
+        val t = ((runElapsedSec - a.timeSec) / span).coerceIn(0f, 1f)
+
+        val gDist = a.distanceMeters + (b.distanceMeters - a.distanceMeters) * t
+        ghostX = a.x + (b.x - a.x) * t
+        ghostY = a.y + (b.y - a.y) * t
+        ghostBank = a.bank + (b.bank - a.bank) * t
+        ghostSliding = if (t < 0.5f) a.sliding else b.sliding
+        ghostCraft = replay.craft
+        ghostDeltaMeters = (distanceMeters - gDist).roundToInt()
+
+        // Convert distance delta into 3D track Z coordinate relative to PLAYER_Z!
+        val relZ = PerspectiveProjector.PLAYER_Z + (gDist - distanceMeters) * 1.45f
+        ghostZ = relZ
+        ghostVisible = relZ in -1.2f..46.0f
     }
 
     private fun updateCoins(dt: Float, dz: Float) {
@@ -2878,7 +3109,13 @@ class GameEngine(
             isNewRecord = isNewRecord,
             crashUiReady = !crashState.active || crashState.elapsed >= 0.90f,
             speedKmh = (speed * 3.1f).toInt(),
-            fps = liveFps
+            fps = liveFps,
+            ghostActive = settings.ghostEnabled && savedGhostReplay != null && phase == GamePhase.PLAYING,
+            ghostDeltaMeters = ghostDeltaMeters,
+            dailyChallengeActive = activeDailyChallenge != null,
+            dailyChallengeTargetMeters = activeDailyChallenge?.targetDistanceMeters ?: 0,
+            dailyChallengeCompleted = dailyChallengeCompletedThisRun,
+            dailyChallengeReward = activeDailyChallenge?.rewardCoins ?: 0
         )
     }
 }

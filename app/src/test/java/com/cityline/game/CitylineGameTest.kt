@@ -559,6 +559,13 @@ class CitylineGameTest {
             assertTrue(c.musicListButton.isNotBlank())
             assertTrue(c.musicVolumeLabel.isNotBlank())
             assertTrue(c.musicAutoPlaylist.isNotBlank())
+            assertTrue(c.paintTab.isNotBlank())
+            assertTrue(c.paintBodyLabel.isNotBlank())
+            assertTrue(c.thrusterGlowLabel.isNotBlank())
+            assertTrue(c.ghostRivalLabel.isNotBlank())
+            assertTrue(c.ghostToggleLabel.isNotBlank())
+            assertTrue(c.dailyRouteTitle.isNotBlank())
+            assertTrue(c.dailyRouteDone.isNotBlank())
         }
     }
 
@@ -703,5 +710,61 @@ class CitylineGameTest {
         assertEquals("Walksan", recovered.playerName)
         assertEquals(24, recovered.playerAge)
         assertTrue(recovered.onboardingCompleted)
+    }
+
+    @Test
+    fun paintStudioGhostReplayAndDailyChallengeWork() {
+        val engine = GameEngine(Random(321))
+        engine.loadProfile(PlayerProfile(walletCoins = 300))
+
+        // 1. Paint & Thruster Glow Studio purchases & equip
+        assertTrue(engine.selectOrPurchasePaint(com.cityline.game.model.CraftPaintPreset.SOLAR_GOLD))
+        assertEquals(com.cityline.game.model.CraftPaintPreset.SOLAR_GOLD, engine.profile.selectedPaint)
+        assertEquals(160, engine.profile.walletCoins)
+        assertTrue(engine.selectOrPurchaseThrusterGlow(com.cityline.game.model.ThrusterGlowPreset.PLASMA_MAGENTA))
+        assertEquals(com.cityline.game.model.ThrusterGlowPreset.PLASMA_MAGENTA, engine.profile.selectedThrusterGlow)
+        assertEquals(70, engine.profile.walletCoins)
+
+        // 2. 3D Ghost Replay recording, codec round-trip, and live playback interpolation
+        var savedGhost: com.cityline.game.model.GhostReplay? = null
+        engine.onGhostReplaySaved = { savedGhost = it }
+        engine.startNewRun(CityId.ISTANBUL)
+        repeat(600) {
+            engine.player.invulnerableTimer = 1.0f
+            engine.update(0.02f)
+        }
+        engine.returnToTitle()
+        val ghost = savedGhost
+        assertTrue("Expected ghost replay to be recorded after >= 80m run", ghost != null && ghost.samples.size >= 5)
+        val decoded = com.cityline.game.model.GhostReplayCodec.decode(
+            com.cityline.game.model.GhostReplayCodec.encode(ghost!!)
+        )
+        assertEquals(ghost.bestScore, decoded?.bestScore)
+        assertEquals(ghost.samples.size, decoded?.samples?.size)
+
+        // Race against the loaded ghost
+        engine.loadGhostReplay(decoded)
+        engine.startNewRun(CityId.ISTANBUL)
+        repeat(40) {
+            engine.player.invulnerableTimer = 1.0f
+            engine.update(0.02f)
+        }
+        assertTrue("Expected 3D Ghost Rival to be visible in-run", engine.ghostVisible)
+        assertTrue("Expected HUD snapshot to report active ghost", engine.buildHudSnapshot().ghostActive)
+
+        // 3. Deterministic Daily Route Challenge triggers featured event & awards +250 coins once per day
+        val spec = com.cityline.game.model.DailyChallengeFactory.forDay(20820L)
+        assertEquals(spec, com.cityline.game.model.DailyChallengeFactory.forDay(20820L))
+        val coinsBefore = engine.profile.walletCoins
+        engine.startDailyChallenge(spec)
+        assertTrue(engine.buildHudSnapshot().dailyChallengeActive)
+        repeat(4500) {
+            engine.player.invulnerableTimer = 1.0f
+            engine.update(0.02f)
+            if (engine.dailyChallengeCompletedThisRun) return@repeat
+        }
+        assertTrue("Expected Daily Route Challenge target distance completion", engine.dailyChallengeCompletedThisRun)
+        assertEquals(spec.epochDay, engine.profile.lastDailyChallengeDay)
+        assertTrue("Expected +250 daily challenge coin bounty", engine.profile.walletCoins >= coinsBefore + spec.rewardCoins)
     }
 }

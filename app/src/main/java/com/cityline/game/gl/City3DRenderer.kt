@@ -28,8 +28,8 @@ class City3DRenderer(
 
     private var nativeHandle: Long = 0L
 
-    private val headerBuf = FloatArray(60)
-    private val paletteBuf = IntArray(26)
+    private val headerBuf = FloatArray(67)
+    private val paletteBuf = IntArray(28)
     private val buildingsBuf = FloatArray(64 * 14)
     private val propsBuf = FloatArray(64 * 3)
     private val obstaclesBuf = FloatArray(48 * 14)
@@ -233,6 +233,13 @@ class City3DRenderer(
         headerBuf[57] = engine.activeDimensionPortal?.z ?: -10f
         headerBuf[58] = engine.activeDimensionPortal?.targetUniverse?.ordinal?.toFloat() ?: 0f
         headerBuf[59] = engine.portalWarpTimer
+        headerBuf[60] = if (engine.ghostVisible && engine.phase == GamePhase.PLAYING) 1f else 0f
+        headerBuf[61] = engine.ghostX
+        headerBuf[62] = engine.ghostY
+        headerBuf[63] = engine.ghostZ
+        headerBuf[64] = engine.ghostBank
+        headerBuf[65] = if (engine.ghostSliding) 1f else 0f
+        headerBuf[66] = engine.ghostCraft.chassisStyle.toFloat()
 
         paletteBuf[0] = pal.skyTop
         paletteBuf[1] = pal.skyMid
@@ -258,8 +265,10 @@ class City3DRenderer(
         paletteBuf[21] = pal.gantrySteel
         paletteBuf[22] = pal.uiAccent
         paletteBuf[23] = engine.screenFlashColor
-        paletteBuf[24] = engine.profile.selectedCraft.thrusterColor
-        paletteBuf[25] = engine.hangarPreviewCraft.thrusterColor
+        paletteBuf[24] = engine.profile.activeThrusterHex(engine.profile.selectedCraft)
+        paletteBuf[25] = engine.hangarPreviewGlow.resolveFor(engine.hangarPreviewCraft)
+        paletteBuf[26] = engine.profile.selectedPaint.tintHex
+        paletteBuf[27] = engine.hangarPreviewPaint.tintHex
 
         var bCount = 0
         for (b in engine.buildings) {

@@ -23,6 +23,7 @@ import com.cityline.game.audio.MusicEngine
 import com.cityline.game.audio.SoundEngine
 import com.cityline.game.engine.GameEngine
 import com.cityline.game.i18n.AppLanguage
+import com.cityline.game.model.DailyChallengeFactory
 import com.cityline.game.model.GameEvent
 import com.cityline.game.model.GamePhase
 import com.cityline.game.model.GameSettings
@@ -82,16 +83,22 @@ class MainActivity : ComponentActivity() {
         }
         engine = GameEngine().apply {
             loadProfile(profileState)
+            loadGhostReplay(storage.loadGhostReplay())
             applySettings(settingsState)
             onProfileChanged = { updated ->
                 runOnUiThread { profileState = updated }
                 saveExecutor.execute { storage.saveProfile(updated) }
+            }
+            onGhostReplaySaved = { replay ->
+                saveExecutor.execute { storage.saveGhostReplay(replay) }
             }
             onEvent = { event -> handleGameEvent(event) }
         }
         hudState = engine.buildHudSnapshot()
 
         setContent {
+            val todayEpochDay = currentEpochDay()
+            val todayChallenge = DailyChallengeFactory.forDay(todayEpochDay)
             Box(modifier = Modifier.fillMaxSize()) {
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
@@ -109,10 +116,15 @@ class MainActivity : ComponentActivity() {
                     profile = profileState,
                     settings = settingsState,
                     language = languageState,
-                    canClaimDailyGift = currentEpochDay() > profileState.lastDailyGiftDay,
+                    canClaimDailyGift = todayEpochDay > profileState.lastDailyGiftDay,
+                    dailyChallenge = todayChallenge,
+                    dailyChallengeCompleted = profileState.lastDailyChallengeDay >= todayChallenge.epochDay,
                     updateState = updateState,
                     onStartRun = { startCity, startUniverse ->
                         glView?.runOnEngine { engine.startNewRun(startCity, startUniverse) }
+                    },
+                    onStartDailyChallenge = {
+                        glView?.runOnEngine { engine.startDailyChallenge(todayChallenge) }
                     },
                     onSelectUniversePreview = { universe ->
                         glView?.runOnEngine { engine.setPreviewUniverse(universe) }
@@ -152,6 +164,28 @@ class MainActivity : ComponentActivity() {
                     onSelectOrBuyCraft = { craft ->
                         glView?.runOnEngine {
                             if (engine.selectOrPurchaseCraft(craft)) {
+                                soundEngine.play(GameEvent.PUZZLE_TAP)
+                                if (settingsState.hapticsEnabled) vibrate(14L, 90)
+                            }
+                        }
+                    },
+                    onPreviewPaint = { paint ->
+                        glView?.runOnEngine { engine.setHangarPreviewPaint(paint) }
+                    },
+                    onSelectOrBuyPaint = { paint ->
+                        glView?.runOnEngine {
+                            if (engine.selectOrPurchasePaint(paint)) {
+                                soundEngine.play(GameEvent.PUZZLE_TAP)
+                                if (settingsState.hapticsEnabled) vibrate(14L, 90)
+                            }
+                        }
+                    },
+                    onPreviewGlow = { glow ->
+                        glView?.runOnEngine { engine.setHangarPreviewGlow(glow) }
+                    },
+                    onSelectOrBuyGlow = { glow ->
+                        glView?.runOnEngine {
+                            if (engine.selectOrPurchaseThrusterGlow(glow)) {
                                 soundEngine.play(GameEvent.PUZZLE_TAP)
                                 if (settingsState.hapticsEnabled) vibrate(14L, 90)
                             }

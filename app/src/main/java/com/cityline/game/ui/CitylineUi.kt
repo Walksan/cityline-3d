@@ -63,6 +63,8 @@ import com.cityline.game.model.ActiveRandomEvent
 import com.cityline.game.model.CalloutKind
 import com.cityline.game.model.CameraMode
 import com.cityline.game.model.CityId
+import com.cityline.game.model.CraftPaintPreset
+import com.cityline.game.model.DailyChallengeSpec
 import com.cityline.game.model.DistrictZone
 import com.cityline.game.model.GamePhase
 import com.cityline.game.model.GameSettings
@@ -72,6 +74,7 @@ import com.cityline.game.model.HudSnapshot
 import com.cityline.game.model.PlayerProfile
 import com.cityline.game.model.PowerUpType
 import com.cityline.game.model.RandomEventType
+import com.cityline.game.model.ThrusterGlowPreset
 import com.cityline.game.model.UniverseId
 import com.cityline.game.model.UpgradeId
 import com.cityline.game.puzzle.ActiveBorderPuzzle
@@ -103,8 +106,11 @@ fun CitylineUiLayer(
     settings: GameSettings,
     language: AppLanguage,
     canClaimDailyGift: Boolean,
+    dailyChallenge: DailyChallengeSpec,
+    dailyChallengeCompleted: Boolean,
     updateState: UpdateUiState,
     onStartRun: (CityId?, UniverseId) -> Unit,
+    onStartDailyChallenge: () -> Unit,
     onSelectUniversePreview: (UniverseId) -> Unit,
     onSavePlayerIdentity: (String, Int) -> Unit,
     onPause: () -> Unit,
@@ -115,6 +121,10 @@ fun CitylineUiLayer(
     onDeclineRevive: () -> Unit,
     onPurchaseUpgrade: (UpgradeId) -> Unit,
     onSelectOrBuyCraft: (HoverCraftModel) -> Unit,
+    onPreviewPaint: (CraftPaintPreset) -> Unit,
+    onSelectOrBuyPaint: (CraftPaintPreset) -> Unit,
+    onPreviewGlow: (ThrusterGlowPreset) -> Unit,
+    onSelectOrBuyGlow: (ThrusterGlowPreset) -> Unit,
     onClaimDailyGift: () -> Unit,
     onHangarVisibilityChanged: (Boolean, HoverCraftModel) -> Unit,
     onPreviewCraft: (HoverCraftModel) -> Unit,
@@ -160,6 +170,8 @@ fun CitylineUiLayer(
                 copy = copy,
                 language = language,
                 canClaimDailyGift = canClaimDailyGift,
+                dailyChallenge = dailyChallenge,
+                dailyChallengeCompleted = dailyChallengeCompleted,
                 selectedUniverse = chosenUniverse,
                 onSelectUniverse = { uni ->
                     chosenUniverse = uni
@@ -172,6 +184,10 @@ fun CitylineUiLayer(
                 onStartRun = {
                     openSheet = HomeSheet.NONE
                     onStartRun(chosenStartCity, chosenUniverse)
+                },
+                onStartDailyChallenge = {
+                    openSheet = HomeSheet.NONE
+                    onStartDailyChallenge()
                 },
                 onOpenHangar = { openSheet = HomeSheet.HANGAR },
                 onOpenMissions = { openSheet = HomeSheet.MISSIONS },
@@ -247,6 +263,10 @@ fun CitylineUiLayer(
                     onPurchaseUpgrade = onPurchaseUpgrade,
                     onSelectOrBuyCraft = onSelectOrBuyCraft,
                     onPreviewCraft = onPreviewCraft,
+                    onPreviewPaint = onPreviewPaint,
+                    onSelectOrBuyPaint = onSelectOrBuyPaint,
+                    onPreviewGlow = onPreviewGlow,
+                    onSelectOrBuyGlow = onSelectOrBuyGlow,
                     onSpinHangar = onSpinHangar,
                     onClose = { openSheet = HomeSheet.NONE }
                 )
@@ -316,11 +336,14 @@ private fun TitleScreenOverlay(
     copy: LocalizedText,
     language: AppLanguage,
     canClaimDailyGift: Boolean,
+    dailyChallenge: DailyChallengeSpec,
+    dailyChallengeCompleted: Boolean,
     selectedUniverse: UniverseId,
     onSelectUniverse: (UniverseId) -> Unit,
     selectedStartCity: CityId?,
     onSelectStartCity: (CityId) -> Unit,
     onStartRun: () -> Unit,
+    onStartDailyChallenge: () -> Unit,
     onOpenHangar: () -> Unit,
     onOpenMissions: () -> Unit,
     onOpenTrophies: () -> Unit,
@@ -551,6 +574,60 @@ private fun TitleScreenOverlay(
                 }
             }
 
+            // Deterministic Daily Route Challenge Banner
+            val challengeTargetName = if (dailyChallenge.universe == UniverseId.BLOCK_WORLD) {
+                copy.universeNames[UniverseId.BLOCK_WORLD].orEmpty()
+            } else {
+                copy.cityNames[dailyChallenge.startCity].orEmpty()
+            }
+            val challengeEventName = copy.eventNames[dailyChallenge.featuredEvent].orEmpty()
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .shadow(6.dp, RoundedCornerShape(14.dp))
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(InkNavy)
+                    .border(
+                        width = 1.5.dp,
+                        color = if (dailyChallengeCompleted) EmeraldOk else SignalAmber,
+                        shape = RoundedCornerShape(14.dp)
+                    )
+                    .clickable(onClick = onStartDailyChallenge)
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = copy.dailyRouteTitle,
+                        color = if (dailyChallengeCompleted) EmeraldOk else SignalAmber,
+                        fontWeight = FontWeight.Black,
+                        fontSize = 10.sp,
+                        letterSpacing = 1.0.sp
+                    )
+                    Text(
+                        text = "$challengeTargetName  ·  $challengeEventName  ·  ${dailyChallenge.targetDistanceMeters} m",
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp,
+                        maxLines = 1
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (dailyChallengeCompleted) EmeraldOk else SignalAmber)
+                        .padding(horizontal = 9.dp, vertical = 5.dp)
+                ) {
+                    Text(
+                        text = if (dailyChallengeCompleted) copy.dailyRouteDone else "+${dailyChallenge.rewardCoins}",
+                        color = if (dailyChallengeCompleted) Color.White else InkNavy,
+                        fontWeight = FontWeight.Black,
+                        fontSize = 10.sp
+                    )
+                }
+            }
+
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TactileButton(
                     label = copy.shop,
@@ -696,6 +773,44 @@ private fun InGameHud(
                         }
                     }
                     CoinPill(amount = hud.runCoins)
+                    if (hud.ghostActive) {
+                        val ahead = hud.ghostDeltaMeters >= 0
+                        val sign = if (ahead) "+" else ""
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (ahead) Color(0xD90E7490) else Color(0xD91A263A))
+                                .border(1.dp, if (ahead) Color(0xFF38BDF8) else SignalAmber, RoundedCornerShape(8.dp))
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                        ) {
+                            Text(
+                                text = "${copy.ghostRivalLabel}  $sign${hud.ghostDeltaMeters}m",
+                                color = if (ahead) Color(0xFFE0F7FF) else SignalAmber,
+                                fontWeight = FontWeight.Black,
+                                fontSize = 10.sp
+                            )
+                        }
+                    }
+                    if (hud.dailyChallengeActive && hud.dailyChallengeTargetMeters > 0) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (hud.dailyChallengeCompleted) EmeraldOk else TransitBadgeBg)
+                                .border(1.dp, if (hud.dailyChallengeCompleted) Color.White else SignalAmber, RoundedCornerShape(8.dp))
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                        ) {
+                            Text(
+                                text = if (hud.dailyChallengeCompleted) {
+                                    "${copy.dailyRouteTitle}: ${copy.dailyRouteDone}"
+                                } else {
+                                    "${copy.dailyRouteTitle}  ${hud.distanceMeters}/${hud.dailyChallengeTargetMeters}m"
+                                },
+                                color = Color.White,
+                                fontWeight = FontWeight.Black,
+                                fontSize = 10.sp
+                            )
+                        }
+                    }
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1183,11 +1298,17 @@ private fun HangarModal(
     onPurchaseUpgrade: (UpgradeId) -> Unit,
     onSelectOrBuyCraft: (HoverCraftModel) -> Unit,
     onPreviewCraft: (HoverCraftModel) -> Unit,
+    onPreviewPaint: (CraftPaintPreset) -> Unit,
+    onSelectOrBuyPaint: (CraftPaintPreset) -> Unit,
+    onPreviewGlow: (ThrusterGlowPreset) -> Unit,
+    onSelectOrBuyGlow: (ThrusterGlowPreset) -> Unit,
     onSpinHangar: (Float) -> Unit,
     onClose: () -> Unit
 ) {
-    var tab by remember { mutableStateOf(1) } // 1 = 3D Hover-Crafts, 0 = Systems/Upgrades
+    var tab by remember { mutableStateOf(1) } // 1 = 3D Hover-Crafts, 2 = Paint & Glow Studio, 0 = Systems/Upgrades
     var previewCraft by remember { mutableStateOf(profile.selectedCraft) }
+    var previewPaint by remember { mutableStateOf(profile.selectedPaint) }
+    var previewGlow by remember { mutableStateOf(profile.selectedThrusterGlow) }
 
     Column(
         modifier = Modifier
@@ -1278,22 +1399,31 @@ private fun HangarModal(
                 .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 TactileButton(
                     label = copy.craftsTab,
                     bgColor = if (tab == 1) SignalAmber else PaperSurface,
                     lipColor = if (tab == 1) SignalAmberDark else Color(0xFFC5BAA8),
                     textColor = InkNavy,
-                    fontSize = 12,
+                    fontSize = 11,
                     onClick = { tab = 1 },
                     modifier = Modifier.weight(1f).height(40.dp)
+                )
+                TactileButton(
+                    label = copy.paintTab,
+                    bgColor = if (tab == 2) SignalAmber else PaperSurface,
+                    lipColor = if (tab == 2) SignalAmberDark else Color(0xFFC5BAA8),
+                    textColor = InkNavy,
+                    fontSize = 11,
+                    onClick = { tab = 2 },
+                    modifier = Modifier.weight(0.95f).height(40.dp)
                 )
                 TactileButton(
                     label = copy.upgradesTab,
                     bgColor = if (tab == 0) SignalAmber else PaperSurface,
                     lipColor = if (tab == 0) SignalAmberDark else Color(0xFFC5BAA8),
                     textColor = InkNavy,
-                    fontSize = 12,
+                    fontSize = 11,
                     onClick = { tab = 0 },
                     modifier = Modifier.weight(1f).height(40.dp)
                 )
@@ -1392,6 +1522,173 @@ private fun HangarModal(
                         onClick = { onSelectOrBuyCraft(previewCraft) },
                         modifier = Modifier.width(102.dp).height(44.dp)
                     )
+                }
+            } else if (tab == 2) {
+                // Live 3D Hull Paint & Thruster Glow Studio!
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    // Hull Paint Swatch Strip
+                    val paintOwned = previewPaint in profile.unlockedPaints
+                    val paintEquipped = profile.selectedPaint == previewPaint
+                    val canBuyPaint = !paintOwned && profile.walletCoins >= previewPaint.cost
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(PaperSurface)
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(copy.paintBodyLabel, color = InkNavy, fontWeight = FontWeight.Black, fontSize = 10.sp, letterSpacing = 0.8.sp)
+                            TactileButton(
+                                label = when {
+                                    paintEquipped -> copy.equipped
+                                    paintOwned -> copy.equip
+                                    else -> "${previewPaint.cost}"
+                                },
+                                bgColor = when {
+                                    paintEquipped -> SignalAmber
+                                    paintOwned -> InkNavy
+                                    canBuyPaint -> EmeraldOk
+                                    else -> Color(0xFFC5BAA8)
+                                },
+                                lipColor = when {
+                                    paintEquipped -> SignalAmberDark
+                                    paintOwned -> Color(0xFF0E1722)
+                                    canBuyPaint -> EmeraldOkDark
+                                    else -> Color(0xFFA69B89)
+                                },
+                                textColor = if (paintEquipped) InkNavy else Color.White,
+                                fontSize = 10,
+                                enabled = paintOwned || canBuyPaint,
+                                onClick = { onSelectOrBuyPaint(previewPaint) },
+                                modifier = Modifier.width(86.dp).height(30.dp)
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            CraftPaintPreset.entries.forEach { paint ->
+                                val isSel = previewPaint == paint
+                                val isEq = profile.selectedPaint == paint
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(paint.swatchHex))
+                                        .border(
+                                            width = if (isSel) 3.dp else if (isEq) 2.dp else 1.dp,
+                                            color = when {
+                                                isSel -> InkNavy
+                                                isEq -> EmeraldOk
+                                                else -> Color(0x6616263A)
+                                            },
+                                            shape = CircleShape
+                                        )
+                                        .clickable {
+                                            previewPaint = paint
+                                            onPreviewPaint(paint)
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (paint !in profile.unlockedPaints) {
+                                        Text(
+                                            text = "${paint.cost}",
+                                            color = InkNavy,
+                                            fontWeight = FontWeight.Black,
+                                            fontSize = 8.sp
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Thruster & Repulsor Glow Swatch Strip
+                    val glowOwned = previewGlow in profile.unlockedThrusterGlows
+                    val glowEquipped = profile.selectedThrusterGlow == previewGlow
+                    val canBuyGlow = !glowOwned && profile.walletCoins >= previewGlow.cost
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(PaperSurface)
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(copy.thrusterGlowLabel, color = InkNavy, fontWeight = FontWeight.Black, fontSize = 10.sp, letterSpacing = 0.8.sp)
+                            TactileButton(
+                                label = when {
+                                    glowEquipped -> copy.equipped
+                                    glowOwned -> copy.equip
+                                    else -> "${previewGlow.cost}"
+                                },
+                                bgColor = when {
+                                    glowEquipped -> SignalAmber
+                                    glowOwned -> InkNavy
+                                    canBuyGlow -> EmeraldOk
+                                    else -> Color(0xFFC5BAA8)
+                                },
+                                lipColor = when {
+                                    glowEquipped -> SignalAmberDark
+                                    glowOwned -> Color(0xFF0E1722)
+                                    canBuyGlow -> EmeraldOkDark
+                                    else -> Color(0xFFA69B89)
+                                },
+                                textColor = if (glowEquipped) InkNavy else Color.White,
+                                fontSize = 10,
+                                enabled = glowOwned || canBuyGlow,
+                                onClick = { onSelectOrBuyGlow(previewGlow) },
+                                modifier = Modifier.width(86.dp).height(30.dp)
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            ThrusterGlowPreset.entries.forEach { glow ->
+                                val isSel = previewGlow == glow
+                                val isEq = profile.selectedThrusterGlow == glow
+                                val swatchColor = Color(glow.resolveFor(previewCraft))
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(InkNavy)
+                                        .border(
+                                            width = if (isSel) 3.dp else if (isEq) 2.dp else 1.5.dp,
+                                            color = if (isSel) SignalAmber else swatchColor,
+                                            shape = CircleShape
+                                        )
+                                        .clickable {
+                                            previewGlow = glow
+                                            onPreviewGlow(glow)
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(18.dp)
+                                            .clip(CircleShape)
+                                            .background(swatchColor)
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             } else {
                 // Compact scrollable Systems Upgrades list
@@ -2413,6 +2710,9 @@ private fun SettingsControlsBlock(
 
         SettingToggleRow(copy.telemetryLabel, if (settings.showTelemetry) copy.on else copy.off, settings.showTelemetry) {
             onSettingsChanged(settings.copy(showTelemetry = !settings.showTelemetry))
+        }
+        SettingToggleRow(copy.ghostToggleLabel, if (settings.ghostEnabled) copy.on else copy.off, settings.ghostEnabled) {
+            onSettingsChanged(settings.copy(ghostEnabled = !settings.ghostEnabled))
         }
 
         // Music Audio Settings Card (top: Music List button, bottom: Volume slider + On/Off toggle)

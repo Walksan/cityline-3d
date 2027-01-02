@@ -237,9 +237,18 @@ public:
         const float portalZ          = header[57];
         const int   portalTargetUni  = std::clamp(static_cast<int>(header[58]), 0, 1);
         const float portalWarp       = std::clamp(header[59], 0.0f, 1.0f);
+        const int   ghostActive      = static_cast<int>(header[60]);
+        const float ghostX           = header[61];
+        const float ghostY           = header[62];
+        const float ghostZ           = header[63];
+        const float ghostBank        = header[64];
+        const int   ghostSliding     = static_cast<int>(header[65]);
+        const int   ghostCraftStyle  = std::clamp(static_cast<int>(header[66]), 0, 3);
 
         const int   thrusterHex      = palette[24];
         const int   hangarThrustHex  = palette[25];
+        const int   hullTintHex      = palette[26];
+        const int   hangarHullHex    = palette[27];
         lastQuality_ = quality;
 
         float physDt = (crashActive > 0) ? (dt * crashTimeScale) : dt;
@@ -598,7 +607,7 @@ public:
 
         if (hangarActive > 0) {
             // === INTERACTIVE 360-DEGREE 3D HANGAR SHOWCASE TURNTABLE ===
-            drawHangarShowcase(hangarCraftStyle, hangarYawDeg, hangarThrustHex, worldTime);
+            drawHangarShowcase(hangarCraftStyle, hangarYawDeg, hangarThrustHex, hangarHullHex, worldTime);
         } else {
             // 8a. 3D Sloped Launch Ramps (Stepped Pixel Oak/Gold Stairs in Block Universe!)
             for (int i = 0; i < rCount; ++i) {
@@ -1059,12 +1068,15 @@ public:
 
             // 14. Sculpted 3D Aerospace Hover-Craft (Normal Flight vs Full 3D Rigid-Body Crash Tumble!)
             float floodLift = (zoneCurrent != 2) ? (floodLevel * 0.09f) : 0.0f;
+            if (ghostActive > 0) {
+                drawGhostHoverCraft(ghostX, ghostY + floodLift, -ghostZ, ghostBank, ghostSliding > 0, ghostCraftStyle, worldTime);
+            }
             if (crashActive > 0) {
                 drawCrashedHoverCraft(crashX, crashY + floodLift * 0.4f, -crashZ, crashPitch, crashYaw, crashRoll,
-                                      crashElapsed, craftStyle, thrusterHex, worldTime);
+                                      crashElapsed, craftStyle, thrusterHex, hullTintHex, worldTime);
             } else {
                 drawHoverCraft(playerX, playerY + floodLift, -playerZ, bankAngle, pitchAngle, hoverPhase,
-                               isSliding > 0, shieldCount > 0, hasTurbo > 0, invulnTimer, craftStyle, thrusterHex, worldTime);
+                               isSliding > 0, shieldCount > 0, hasTurbo > 0, invulnTimer, craftStyle, thrusterHex, hullTintHex, worldTime);
             }
         }
 
@@ -1438,7 +1450,7 @@ private:
         float px, float py, float pz,
         float bank, float pitch, float hoverPhase,
         bool sliding, bool shielded, bool turbo,
-        float invulnTimer, int craftStyle, int thrusterHex, float time
+        float invulnTimer, int craftStyle, int thrusterHex, int hullTintHex, float time
     ) {
         bool blinkHide = (invulnTimer > 0.0f) && !turbo && ((static_cast<int>(time * 16.0f) % 2) == 0);
 
@@ -1453,7 +1465,7 @@ private:
             Mat4 craftM = mul(Mat4::translate(px, py + baseHoverY + bob, pz),
                           mul(Mat4::rotateZ(-bank * 28.0f),
                           mul(Mat4::rotateX(pitch * 35.0f), Mat4::scale(0.88f, 0.88f * sy, 0.94f))));
-            drawMesh(meshes_.hoverCrafts[craftStyle], craftM, 4, 0xFFFFFFFF);
+            drawMesh(meshes_.hoverCrafts[craftStyle], craftM, 4, hullTintHex);
 
             float flameLen = (turbo ? 0.82f : 0.36f) * (0.86f + 0.14f * std::sin(time * 40.0f));
             int flameCol = turbo ? 0xFFFF9F1C : thrusterHex;
@@ -1475,13 +1487,48 @@ private:
     }
 
     /**
+     * Holographic 3D Ghost Rival (translucent cyan/gold energy craft replaying your best run!).
+     */
+    void drawGhostHoverCraft(
+        float gx, float gy, float gz,
+        float bank, bool sliding, int craftStyle, float time
+    ) {
+        float bob = (!sliding && gy <= 0.01f) ? (std::sin(time * 6.5f) * 0.032f) : 0.0f;
+        float baseHoverY = sliding ? 0.02f : 0.09f;
+        float sy = sliding ? 0.55f : 1.0f;
+
+        // Glowing holographic ground ring beneath ghost rival
+        Mat4 ringM = mul(Mat4::translate(gx, 0.035f, gz),
+                     mul(Mat4::rotateY(time * 80.0f),
+                     mul(Mat4::rotateX(90.0f), Mat4::scale(0.36f, 0.36f, 0.10f))));
+        drawMesh(meshes_.ringTorus, ringM, 5, 0x6638F0FF);
+
+        // Translucent energy hologram craft body
+        float pulse = 0.5f + 0.5f * std::sin(time * 10.0f);
+        int holoCol = (pulse > 0.5f) ? static_cast<int>(0x6638E8FFu) : static_cast<int>(0x585CF0FFu);
+        Mat4 craftM = mul(Mat4::translate(gx, gy + baseHoverY + bob, gz),
+                      mul(Mat4::rotateZ(-bank * 28.0f), Mat4::scale(0.86f, 0.86f * sy, 0.92f)));
+        drawMesh(meshes_.hoverCrafts[craftStyle], craftM, 5, holoCol);
+
+        // Luminous ghost thruster trail
+        float flameLen = 0.42f * (0.85f + 0.15f * std::sin(time * 32.0f));
+        for (float nx : {-0.082f, 0.082f}) {
+            Mat4 fm = mul(Mat4::translate(gx, gy + baseHoverY + bob, gz),
+                      mul(Mat4::rotateZ(-bank * 28.0f),
+                      mul(Mat4::translate(nx, 0.135f * sy, 0.44f + flameLen * 0.38f),
+                          Mat4::scale(0.075f, 0.075f * sy, flameLen))));
+            drawMesh(meshes_.octaSphere, fm, 5, 0x7780F8FF);
+        }
+    }
+
+    /**
      * Full 3D Rigid-Body Tumbling Hover-Craft after fatal collision:
      * altitude-scaled asphalt shadow + 3-axis Euler tumble + sputtering dying sparks!
      */
     void drawCrashedHoverCraft(
         float cx, float cy, float cz,
         float pitchDeg, float yawDeg, float rollDeg,
-        float elapsed, int craftStyle, int thrusterHex, float time
+        float elapsed, int craftStyle, int thrusterHex, int hullTintHex, float time
     ) {
         float shScale = std::clamp(1.0f - cy * 0.25f, 0.30f, 1.0f);
         drawMesh(meshes_.octaSphere, trsBox(cx, 0.015f, cz, 0.62f * shScale, 0.01f, 0.92f * shScale), 3, 0x77000000);
@@ -1489,7 +1536,7 @@ private:
         Mat4 rotM = mul(Mat4::rotateY(yawDeg), mul(Mat4::rotateX(pitchDeg), Mat4::rotateZ(rollDeg)));
         Mat4 craftM = mul(Mat4::translate(cx, cy + 0.14f, cz),
                       mul(rotM, Mat4::scale(0.88f, 0.88f, 0.94f)));
-        drawMesh(meshes_.hoverCrafts[craftStyle], craftM, 4, 0xFFD9C8C8);
+        drawMesh(meshes_.hoverCrafts[craftStyle], craftM, 4, hullTintHex);
 
         // Sputtering damaged thruster spark burst in the first 1.5s of crash
         if (elapsed < 1.5f && std::sin(time * 42.0f) > -0.15f) {
@@ -1507,7 +1554,7 @@ private:
      * Live 360-degree Interactive 3D Hangar Showcase:
      * Holographic rotating turntable pedestal + close-up PBR sculpted Hover-Craft!
      */
-    void drawHangarShowcase(int craftStyle, float yawDeg, int thrusterHex, float time) {
+    void drawHangarShowcase(int craftStyle, float yawDeg, int thrusterHex, int hullTintHex, float time) {
         const float cx = 0.0f;
         const float cz = -3.20f;
         const float pedY = 0.16f;
@@ -1540,7 +1587,7 @@ private:
                       mul(Mat4::rotateY(yawDeg),
                       mul(Mat4::rotateZ(std::sin(time * 1.7f) * 3.5f),
                           Mat4::scale(sc, sc, sc))));
-        drawMesh(meshes_.hoverCrafts[craftStyle], craftM, 4, 0xFFFFFFFF);
+        drawMesh(meshes_.hoverCrafts[craftStyle], craftM, 4, hullTintHex);
 
         // Pulsing twin thruster flames rotating cleanly with the craft!
         float flameLen = 0.42f * (0.86f + 0.14f * std::sin(time * 32.0f));
