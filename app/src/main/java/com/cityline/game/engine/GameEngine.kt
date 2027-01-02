@@ -250,8 +250,8 @@ class GameEngine(
 
     private var revivesUsedThisRun = 0
     private var reviveCountdown = 5.0f
-    private val currentReviveCost: Int
-        get() = if (revivesUsedThisRun == 0) 40 else 80
+    private val currentReviveFuelCost: Int
+        get() = 1 + revivesUsedThisRun * 2
 
     var shakeIntensity: Float = 0f
         private set
@@ -351,6 +351,7 @@ class GameEngine(
         if (!canClaimDailyGift(currentEpochDay)) return false
         profile = profile.copy(
             walletCoins = profile.walletCoins + MissionFactory.DAILY_GIFT_COINS,
+            fuelCells = profile.fuelCells + 1,
             lastDailyGiftDay = currentEpochDay
         )
         onProfileChanged?.invoke(profile)
@@ -359,8 +360,13 @@ class GameEngine(
 
     fun claimAchievement(id: AchievementId): Boolean {
         if (!profile.isAchievementUnlocked(id) || id in profile.claimedAchievements) return false
+        val nextPaints = id.specialPaint?.let { profile.unlockedPaints + it } ?: profile.unlockedPaints
+        val nextGlows = id.specialGlow?.let { profile.unlockedThrusterGlows + it } ?: profile.unlockedThrusterGlows
         profile = profile.copy(
             walletCoins = profile.walletCoins + id.rewardCoins,
+            fuelCells = profile.fuelCells + id.rewardFuel,
+            unlockedPaints = nextPaints,
+            unlockedThrusterGlows = nextGlows,
             claimedAchievements = profile.claimedAchievements + id
         )
         onProfileChanged?.invoke(profile)
@@ -403,6 +409,7 @@ class GameEngine(
             onProfileChanged?.invoke(profile)
             return true
         }
+        if (paint.achievementOnly) return false
         if (profile.walletCoins < paint.cost) return false
         profile = profile.copy(
             walletCoins = profile.walletCoins - paint.cost,
@@ -420,6 +427,7 @@ class GameEngine(
             onProfileChanged?.invoke(profile)
             return true
         }
+        if (glow.achievementOnly) return false
         if (profile.walletCoins < glow.cost) return false
         profile = profile.copy(
             walletCoins = profile.walletCoins - glow.cost,
@@ -747,16 +755,10 @@ class GameEngine(
 
     fun acceptRevive(): Boolean {
         if (phase != GamePhase.REVIVE_OFFER) return false
-        val cost = currentReviveCost
-        if (profile.walletCoins + runCoins < cost) return false
-        if (runCoins >= cost) {
-            runCoins -= cost
-        } else {
-            val fromWallet = cost - runCoins
-            runCoins = 0
-            profile = profile.copy(walletCoins = (profile.walletCoins - fromWallet).coerceAtLeast(0))
-            onProfileChanged?.invoke(profile)
-        }
+        val cost = currentReviveFuelCost
+        if (profile.fuelCells < cost) return false
+        profile = profile.copy(fuelCells = (profile.fuelCells - cost).coerceAtLeast(0))
+        onProfileChanged?.invoke(profile)
         revivesUsedThisRun++
         phase = GamePhase.PLAYING
         crashState.active = false
@@ -777,7 +779,7 @@ class GameEngine(
         speed = (BASE_SPEED + distanceMeters * 0.009f).coerceIn(BASE_SPEED, MAX_SPEED * 0.85f)
         obstacles.removeAll { it.z < 30f || it.isPhysicsActive }
         patternCooldown = 14f
-        screenFlashColor = 0xFF38BDF8.toInt()
+        screenFlashColor = 0xFF22C55E.toInt()
         screenFlashAlpha = 0.35f
         onEvent?.invoke(GameEvent.REVIVE_USED)
         return true
@@ -802,7 +804,12 @@ class GameEngine(
         val targetRain = if (evType == RandomEventType.RAIN_STORM || evType == RandomEventType.FLASH_FLOOD) 1f else 0f
         val targetBlackout = if (evType == RandomEventType.CITY_BLACKOUT) 1f else 0f
         val targetTailwind = if (evType == RandomEventType.TAILWIND_SURGE) 1f else 0f
-        val targetFlood = if (evType == RandomEventType.FLASH_FLOOD) 1f else 0f
+        // Heavy rainstorms accumulate standing floodwater across the avenue; flash floods surge to full depth!
+        val targetFlood = when (evType) {
+            RandomEventType.FLASH_FLOOD -> 1.0f
+            RandomEventType.RAIN_STORM -> 0.80f
+            else -> 0f
+        }
         val targetQuake = if (evType == RandomEventType.EARTHQUAKE) 1f else 0f
         rainIntensity += (targetRain - rainIntensity) * min(1f, dt * 2.4f)
         blackoutIntensity += (targetBlackout - blackoutIntensity) * min(1f, dt * 2.2f)
@@ -894,6 +901,7 @@ class GameEngine(
                 if (profile.lastDailyChallengeDay < dc.epochDay) {
                     profile = profile.copy(
                         walletCoins = profile.walletCoins + dc.rewardCoins,
+                        fuelCells = profile.fuelCells + 2,
                         lastDailyChallengeDay = dc.epochDay
                     )
                     onProfileChanged?.invoke(profile)
@@ -1943,7 +1951,19 @@ class GameEngine(
     private fun maybeSpawnPowerUp(x: Float, z: Float) {
         if (powerUpCooldownM > 0f) return
         powerUpCooldownM = 110f + random.nextFloat() * 55f
-        powerUps.add(PowerUpPickup(nextEntityId++, PowerUpType.entries.random(random), x.coerceIn(-0.72f, 0.72f), 0.42f, z, phase = random.nextFloat() * 6f))
+        val regularTypes = listOf(
+            PowerUpType.MAGNET,
+            PowerUpType.SPRING_BOOTS,
+            PowerUpType.SCORE_2X,
+            PowerUpType.SHIELD,
+            PowerUpType.TURBO
+        )
+        val picked = if (distanceMeters >= 90f && random.nextFloat() < 0.14f) {
+            PowerUpType.FUEL_CELL
+        } else {
+            regularTypes.random(random)
+        }
+        powerUps.add(PowerUpPickup(nextEntityId++, picked, x.coerceIn(-0.72f, 0.72f), 0.42f, z, phase = random.nextFloat() * 6f))
     }
 
     private fun updateObstacles(dt: Float, dz: Float) {
@@ -2654,6 +2674,12 @@ class GameEngine(
             PowerUpType.TURBO -> {
                 player.turboMax = 4.4f; player.turboTimer = 4.4f; player.invulnerableTimer = 4.7f; shakeIntensity = 0.4f
             }
+            PowerUpType.FUEL_CELL -> {
+                profile = profile.copy(fuelCells = profile.fuelCells + 1)
+                onProfileChanged?.invoke(profile)
+                screenFlashColor = 0xFF22C55E.toInt()
+                screenFlashAlpha = 0.22f
+            }
         }
         showCallout(CalloutKind.POWERUP_PICKED, type.name)
     }
@@ -2783,6 +2809,7 @@ class GameEngine(
             profile = profile.copy(
                 missionSetLevel = nextSet,
                 walletCoins = profile.walletCoins + MissionFactory.SET_REWARD_COINS,
+                fuelCells = profile.fuelCells + 1,
                 missions = MissionFactory.createSet(nextSet)
             )
             showCallout(CalloutKind.MISSION_COMPLETE, "+${MissionFactory.SET_REWARD_COINS}")
@@ -3073,7 +3100,6 @@ class GameEngine(
         }
         val legProg = ((distanceMeters - legStartDistance) / currentLegLength.coerceAtLeast(1f)).coerceIn(0f, 1f)
         val transitVisible = activeTransitGate?.takeIf { !it.resolved && it.z > PerspectiveProjector.PLAYER_Z }
-        val totalCoinsAvailable = profile.walletCoins + runCoins
 
         return HudSnapshot(
             phase = phase,
@@ -3081,6 +3107,7 @@ class GameEngine(
             highScore = profile.highScore,
             runCoins = runCoins,
             walletCoins = profile.walletCoins,
+            fuelCells = profile.fuelCells,
             distanceMeters = distanceMeters.toInt(),
             bestDistanceMeters = profile.bestDistanceMeters,
             effectiveMultiplier = effectiveMultiplier(),
@@ -3098,9 +3125,9 @@ class GameEngine(
             activeTransitGate = transitVisible,
             projectedGateSigns = if (transitVisible != null) projectedGateSigns else emptyList(),
             activeBorderPuzzle = activeBorderPuzzle,
-            reviveCostCoins = currentReviveCost,
+            reviveCostFuel = currentReviveFuelCost,
             reviveCountdownSec = reviveCountdown,
-            canAffordRevive = totalCoinsAvailable >= currentReviveCost,
+            canAffordRevive = profile.fuelCells >= currentReviveFuelCost,
             showSteerHint = phase == GamePhase.PLAYING && !hasSteered && distanceMeters < 45f,
             showJumpHint = phase == GamePhase.PLAYING && showJumpHintFlag && !hasJumped,
             showSlideHint = phase == GamePhase.PLAYING && showSlideHintFlag && !hasSlid,

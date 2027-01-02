@@ -14,8 +14,8 @@ android {
         applicationId = "com.alpha_platform.cityline.game"
         minSdk = 26
         targetSdk = 35
-        versionCode = 17
-        versionName = "2.8.0-ghost-paint-daily"
+        versionCode = 18
+        versionName = "2.9.0-fuel-achievements-flood"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

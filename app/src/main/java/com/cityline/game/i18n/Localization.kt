@@ -130,6 +130,10 @@ data class LocalizedText(
     val ghostToggleLabel: String,
     val dailyRouteTitle: String,
     val dailyRouteDone: String,
+    val fuelUnit: String,
+    val notEnoughFuel: String,
+    val specialRewardTag: String,
+    val achievementSpecialItems: Map<AchievementId, String>,
     val universeNames: Map<UniverseId, String>,
     val cityNames: Map<CityId, String>,
     val zoneNames: Map<DistrictZone, String>,
@@ -241,6 +245,15 @@ object GameStrings {
         ghostToggleLabel = "3D Hayalet Yarışı",
         dailyRouteTitle = "GÜNÜN ROTASI",
         dailyRouteDone = "TAMAMLANDI",
+        fuelUnit = "YAKIT",
+        notEnoughFuel = "YAKIT YETERSİZ",
+        specialRewardTag = "ÖZEL EŞYA",
+        achievementSpecialItems = mapOf(
+            AchievementId.DISTANCE_500M to "Yakıt Kapsülü ×2",
+            AchievementId.DISTANCE_1500M to "Buzul Krom Boyası",
+            AchievementId.DISTANCE_3000M to "Aurora Motor Işığı",
+            AchievementId.DISTANCE_5000M to "İmparatorluk Altını Boyası"
+        ),
         universeNames = mapOf(
             UniverseId.EARTH to "DÜNYA",
             UniverseId.BLOCK_WORLD to "BLOK EVRENİ"
@@ -279,7 +292,8 @@ object GameStrings {
             PowerUpType.SPRING_BOOTS to "İTİCİ",
             PowerUpType.SCORE_2X to "2× PUAN",
             PowerUpType.SHIELD to "KALKAN",
-            PowerUpType.TURBO to "TURBO"
+            PowerUpType.TURBO to "TURBO",
+            PowerUpType.FUEL_CELL to "+1 YAKIT"
         ),
         craftNames = mapOf(
             HoverCraftModel.VORTEX to "Vortex · Aero",
@@ -317,6 +331,10 @@ object GameStrings {
         ),
         achievementNames = mapOf(
             AchievementId.FIRST_FLIGHT to "İlk Kalkış",
+            AchievementId.DISTANCE_500M to "Şehir Kaşifi",
+            AchievementId.DISTANCE_1500M to "Ufuk Koşucusu",
+            AchievementId.DISTANCE_3000M to "Kıta Aşan",
+            AchievementId.DISTANCE_5000M to "Efsanevi Maraton",
             AchievementId.SKY_ACROBAT to "Hava Akrobatı",
             AchievementId.GRAZE_MASTER to "Kıl Payı Ustası",
             AchievementId.GATE_GENIUS to "Geçit Dehası",
@@ -327,6 +345,10 @@ object GameStrings {
         ),
         achievementDescs = mapOf(
             AchievementId.FIRST_FLIGHT to "İlk koşunu tamamla",
+            AchievementId.DISTANCE_500M to "Tek koşuda 500 m mesafeye ulaş",
+            AchievementId.DISTANCE_1500M to "Tek koşuda 1.500 m'ye ulaş → Özel Boya",
+            AchievementId.DISTANCE_3000M to "Tek koşuda 3.000 m'ye ulaş → Özel Motor Işığı",
+            AchievementId.DISTANCE_5000M to "Tek koşuda 5.000 m'ye ulaş → Efsanevi Boya",
             AchievementId.SKY_ACROBAT to "10 hava halkasından geç",
             AchievementId.GRAZE_MASTER to "15 kez kıl payı manevra yap",
             AchievementId.GATE_GENIUS to "10 geçit bulmacası çöz",
@@ -457,6 +479,15 @@ object GameStrings {
         ghostToggleLabel = "3D Ghost Racer",
         dailyRouteTitle = "DAILY ROUTE",
         dailyRouteDone = "COMPLETED",
+        fuelUnit = "FUEL",
+        notEnoughFuel = "NOT ENOUGH FUEL",
+        specialRewardTag = "SPECIAL ITEM",
+        achievementSpecialItems = mapOf(
+            AchievementId.DISTANCE_500M to "Fuel Cell ×2",
+            AchievementId.DISTANCE_1500M to "Glacier Chrome Paint",
+            AchievementId.DISTANCE_3000M to "Aurora Thruster Glow",
+            AchievementId.DISTANCE_5000M to "Imperial Gold Paint"
+        ),
         universeNames = mapOf(
             UniverseId.EARTH to "EARTH",
             UniverseId.BLOCK_WORLD to "BLOCK REALM"
@@ -495,7 +526,8 @@ object GameStrings {
             PowerUpType.SPRING_BOOTS to "BOOST",
             PowerUpType.SCORE_2X to "2× SCORE",
             PowerUpType.SHIELD to "SHIELD",
-            PowerUpType.TURBO to "TURBO"
+            PowerUpType.TURBO to "TURBO",
+            PowerUpType.FUEL_CELL to "+1 FUEL"
         ),
         craftNames = mapOf(
             HoverCraftModel.VORTEX to "Vortex · Aero",
@@ -533,6 +565,10 @@ object GameStrings {
         ),
         achievementNames = mapOf(
             AchievementId.FIRST_FLIGHT to "First Launch",
+            AchievementId.DISTANCE_500M to "City Explorer",
+            AchievementId.DISTANCE_1500M to "Horizon Runner",
+            AchievementId.DISTANCE_3000M to "Continental Ace",
+            AchievementId.DISTANCE_5000M to "Mythic Marathon",
             AchievementId.SKY_ACROBAT to "Sky Acrobat",
             AchievementId.GRAZE_MASTER to "Graze Master",
             AchievementId.GATE_GENIUS to "Gate Genius",
@@ -543,6 +579,10 @@ object GameStrings {
         ),
         achievementDescs = mapOf(
             AchievementId.FIRST_FLIGHT to "Complete your first run",
+            AchievementId.DISTANCE_500M to "Reach 500 m in a single run",
+            AchievementId.DISTANCE_1500M to "Reach 1,500 m in one run → Special Paint",
+            AchievementId.DISTANCE_3000M to "Reach 3,000 m in one run → Special Glow",
+            AchievementId.DISTANCE_5000M to "Reach 5,000 m in one run → Mythic Paint",
             AchievementId.SKY_ACROBAT to "Fly through 10 Aerial Sky-Rings",
             AchievementId.GRAZE_MASTER to "Score 15 Close Calls",
             AchievementId.GATE_GENIUS to "Solve 10 Transit/Border Gates",
@@ -673,6 +713,15 @@ object GameStrings {
         ghostToggleLabel = "3D-Geist-Rennen",
         dailyRouteTitle = "TAGESROUTE",
         dailyRouteDone = "GESCHAFFT",
+        fuelUnit = "TREIBSTOFF",
+        notEnoughFuel = "ZU WENIG TREIBSTOFF",
+        specialRewardTag = "SPEZIAL-ITEM",
+        achievementSpecialItems = mapOf(
+            AchievementId.DISTANCE_500M to "Treibstoff ×2",
+            AchievementId.DISTANCE_1500M to "Gletscher-Chrom Lack",
+            AchievementId.DISTANCE_3000M to "Aurora-Antriebslicht",
+            AchievementId.DISTANCE_5000M to "Imperial-Gold Lack"
+        ),
         universeNames = mapOf(
             UniverseId.EARTH to "ERDE",
             UniverseId.BLOCK_WORLD to "BLOCK-WELT"
@@ -711,7 +760,8 @@ object GameStrings {
             PowerUpType.SPRING_BOOTS to "SCHUB",
             PowerUpType.SCORE_2X to "2× PUNKTE",
             PowerUpType.SHIELD to "SCHILD",
-            PowerUpType.TURBO to "TURBO"
+            PowerUpType.TURBO to "TURBO",
+            PowerUpType.FUEL_CELL to "+1 TREIBSTOFF"
         ),
         craftNames = mapOf(
             HoverCraftModel.VORTEX to "Vortex · Aero",
@@ -749,6 +799,10 @@ object GameStrings {
         ),
         achievementNames = mapOf(
             AchievementId.FIRST_FLIGHT to "Erster Start",
+            AchievementId.DISTANCE_500M to "Stadt-Entdecker",
+            AchievementId.DISTANCE_1500M to "Horizont-Läufer",
+            AchievementId.DISTANCE_3000M to "Kontinent-Ass",
+            AchievementId.DISTANCE_5000M to "Legenden-Marathon",
             AchievementId.SKY_ACROBAT to "Luftakrobat",
             AchievementId.GRAZE_MASTER to "Knapp-Meister",
             AchievementId.GATE_GENIUS to "Tor-Genie",
@@ -759,6 +813,10 @@ object GameStrings {
         ),
         achievementDescs = mapOf(
             AchievementId.FIRST_FLIGHT to "Schließe deinen ersten Lauf ab",
+            AchievementId.DISTANCE_500M to "Erreiche 500 m in einem Lauf",
+            AchievementId.DISTANCE_1500M to "1.500 m in einem Lauf → Spezial-Lack",
+            AchievementId.DISTANCE_3000M to "3.000 m in einem Lauf → Spezial-Licht",
+            AchievementId.DISTANCE_5000M to "5.000 m in einem Lauf → Legenden-Lack",
             AchievementId.SKY_ACROBAT to "Fliege durch 10 Luftringe",
             AchievementId.GRAZE_MASTER to "15 knappe Manöver schaffen",
             AchievementId.GATE_GENIUS to "10 Tor-Rätsel lösen",
@@ -889,6 +947,15 @@ object GameStrings {
         ghostToggleLabel = "Carrera Fantasma 3D",
         dailyRouteTitle = "RUTA DIARIA",
         dailyRouteDone = "COMPLETADA",
+        fuelUnit = "COMBUSTIBLE",
+        notEnoughFuel = "SIN COMBUSTIBLE",
+        specialRewardTag = "OBJETO ESPECIAL",
+        achievementSpecialItems = mapOf(
+            AchievementId.DISTANCE_500M to "Combustible ×2",
+            AchievementId.DISTANCE_1500M to "Pintura Cromo Glaciar",
+            AchievementId.DISTANCE_3000M to "Luz Propulsor Aurora",
+            AchievementId.DISTANCE_5000M to "Pintura Oro Imperial"
+        ),
         universeNames = mapOf(
             UniverseId.EARTH to "TIERRA",
             UniverseId.BLOCK_WORLD to "REINO BLOQUE"
@@ -927,7 +994,8 @@ object GameStrings {
             PowerUpType.SPRING_BOOTS to "IMPULSO",
             PowerUpType.SCORE_2X to "PUNTOS 2×",
             PowerUpType.SHIELD to "ESCUDO",
-            PowerUpType.TURBO to "TURBO"
+            PowerUpType.TURBO to "TURBO",
+            PowerUpType.FUEL_CELL to "+1 COMBUSTIBLE"
         ),
         craftNames = mapOf(
             HoverCraftModel.VORTEX to "Vortex · Aero",
@@ -965,6 +1033,10 @@ object GameStrings {
         ),
         achievementNames = mapOf(
             AchievementId.FIRST_FLIGHT to "Primer Despegue",
+            AchievementId.DISTANCE_500M to "Explorador Urbano",
+            AchievementId.DISTANCE_1500M to "Corredor Horizonte",
+            AchievementId.DISTANCE_3000M to "As Continental",
+            AchievementId.DISTANCE_5000M to "Maratón Mítico",
             AchievementId.SKY_ACROBAT to "Acróbata Aéreo",
             AchievementId.GRAZE_MASTER to "Maestro del Roce",
             AchievementId.GATE_GENIUS to "Genio de Portales",
@@ -975,6 +1047,10 @@ object GameStrings {
         ),
         achievementDescs = mapOf(
             AchievementId.FIRST_FLIGHT to "Completa tu primera carrera",
+            AchievementId.DISTANCE_500M to "Alcanza 500 m en una carrera",
+            AchievementId.DISTANCE_1500M to "1.500 m en una carrera → Pintura Especial",
+            AchievementId.DISTANCE_3000M to "3.000 m en una carrera → Luz Especial",
+            AchievementId.DISTANCE_5000M to "5.000 m en una carrera → Pintura Mítica",
             AchievementId.SKY_ACROBAT to "Cruza 10 anillos aéreos",
             AchievementId.GRAZE_MASTER to "Logra 15 roces justos",
             AchievementId.GATE_GENIUS to "Resuelve 10 portales",

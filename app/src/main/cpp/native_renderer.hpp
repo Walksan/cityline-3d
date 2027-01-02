@@ -985,18 +985,32 @@ public:
                 }
             }
 
-            // 10. 3D Glowing Power-Up Orbs (Enchanted Floating Cubes in Block Universe!)
-            const uint32_t puCols[5] = {0xFFE63946u, 0xFF2EC4B6u, 0xFF3A86FFu, 0xFF38BDF8u, 0xFFFF9F1Cu};
+            // 10. 3D Glowing Power-Up Orbs & Rare 3D Fuel Canisters (Enchanted Floating Cubes in Block Universe!)
+            const uint32_t puCols[6] = {0xFFE63946u, 0xFF2EC4B6u, 0xFF3A86FFu, 0xFF38BDF8u, 0xFFFF9F1Cu, 0xFF22C55Eu};
             for (int i = 0; i < puCount; ++i) {
                 const float* pu = powerUps + i * 5;
-                int type = std::clamp(static_cast<int>(pu[0]), 0, 4);
+                int type = std::clamp(static_cast<int>(pu[0]), 0, 5);
                 float px = pu[1], py = pu[2], pz = pu[3], phase = pu[4];
                 if (pz < 0.2f || pz > 76.0f) continue;
                 float bob = std::sin(worldTime * 4.2f + phase) * 0.09f;
-                Mat4 m = mul(Mat4::translate(px, py + bob, -pz),
-                         mul(Mat4::rotateY(worldTime * 130.0f),
-                         mul(Mat4::rotateX(isVoxel ? 35.0f : 0.0f), Mat4::scale(0.42f, 0.42f, 0.42f))));
-                drawMesh(isVoxel ? meshes_.unitBox : meshes_.octaSphere, m, 3, static_cast<int>(puCols[type]));
+                if (type == 5) {
+                    // Distinct 3D Glowing Fuel Canister pickup (emerald tank + gold cap + beacon ring!)
+                    Mat4 tankM = mul(Mat4::translate(px, py + bob, -pz),
+                                 mul(Mat4::rotateY(worldTime * 115.0f), Mat4::scale(0.26f, 0.42f, 0.26f)));
+                    drawMesh(isVoxel ? meshes_.unitBox : meshes_.cylinder, tankM, 3, static_cast<int>(0xFF22C55Eu));
+                    Mat4 capM = mul(Mat4::translate(px, py + bob + 0.24f, -pz),
+                                mul(Mat4::rotateY(worldTime * 115.0f), Mat4::scale(0.14f, 0.10f, 0.14f)));
+                    drawMesh(meshes_.unitBox, capM, 3, static_cast<int>(0xFFFFD166u));
+                    Mat4 haloM = mul(Mat4::translate(px, py + bob, -pz),
+                                 mul(Mat4::rotateY(-worldTime * 140.0f),
+                                 mul(Mat4::rotateX(90.0f), Mat4::scale(0.24f, 0.24f, 0.08f))));
+                    drawMesh(meshes_.ringTorus, haloM, 5, static_cast<int>(0x884ADE80u));
+                } else {
+                    Mat4 m = mul(Mat4::translate(px, py + bob, -pz),
+                             mul(Mat4::rotateY(worldTime * 130.0f),
+                             mul(Mat4::rotateX(isVoxel ? 35.0f : 0.0f), Mat4::scale(0.42f, 0.42f, 0.42f))));
+                    drawMesh(isVoxel ? meshes_.unitBox : meshes_.octaSphere, m, 3, static_cast<int>(puCols[type]));
+                }
             }
 
             // 11. 3D Golden Cargo Drone
@@ -1061,7 +1075,9 @@ public:
                     (isSliding > 0 && crashActive == 0) ? 1.0f : 0.0f,
                     (hasTurbo > 0) ? 0xFFFF9F1C : thrusterHex,
                     palette[2],
-                    zoneCurrent, zoneNext, -zoneTransZ,
+                    isVoxel ? 0 : zoneCurrent,
+                    isVoxel ? 0 : zoneNext,
+                    isVoxel ? -999.0f : -zoneTransZ,
                     isVoxel
                 );
             }

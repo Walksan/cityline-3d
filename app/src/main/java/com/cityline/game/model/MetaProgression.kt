@@ -5,7 +5,8 @@ enum class PowerUpType {
     SPRING_BOOTS,
     SCORE_2X,
     SHIELD,
-    TURBO
+    TURBO,
+    FUEL_CELL
 }
 
 enum class UpgradeId(val maxLevel: Int = 5) {
@@ -87,12 +88,15 @@ enum class HoverCraftModel(
 
 /**
  * Live 3D Paint Studio finishes (tints PBR hover-craft hull in both 3D Hangar and in-run!).
+ * Exclusive achievementOnly finishes can ONLY be earned via Distance Achievements!
  */
 enum class CraftPaintPreset(
     val id: String,
     val cost: Int,
     val tintHex: Int,
-    val swatchHex: Int
+    val swatchHex: Int,
+    val achievementOnly: Boolean = false,
+    val requiredDistanceMeters: Int = 0
 ) {
     FACTORY("factory", 0, 0xFFFFFFFF.toInt(), 0xFFE8EEF5.toInt()),
     CRIMSON_ALPHA("crimson_alpha", 0, 0xFFFF6B73.toInt(), 0xFFE63946.toInt()),
@@ -101,7 +105,9 @@ enum class CraftPaintPreset(
     SOLAR_GOLD("solar_gold", 140, 0xFFFFDC73.toInt(), 0xFFFFB703.toInt()),
     NEON_VIOLET("neon_violet", 160, 0xFFD49BFF.toInt(), 0xFF8B5CF6.toInt()),
     STEALTH_TITAN("stealth_titan", 180, 0xFF8FA0B8.toInt(), 0xFF334155.toInt()),
-    HYPER_CORAL("hyper_coral", 220, 0xFFFF935C.toInt(), 0xFFFF5A1F.toInt());
+    HYPER_CORAL("hyper_coral", 220, 0xFFFF935C.toInt(), 0xFFFF5A1F.toInt()),
+    GLACIER_CHROME("glacier_chrome", 0, 0xFFB8F2FF.toInt(), 0xFF7DD3FC.toInt(), achievementOnly = true, requiredDistanceMeters = 1500),
+    IMPERIAL_AURORA("imperial_aurora", 0, 0xFFFFE57F.toInt(), 0xFFF59E0B.toInt(), achievementOnly = true, requiredDistanceMeters = 5000);
 
     companion object {
         fun fromId(id: String?): CraftPaintPreset =
@@ -111,18 +117,22 @@ enum class CraftPaintPreset(
 
 /**
  * Live 3D Thruster & Repulsor Glow presets (colors twin jet flames, ground aura, and Hangar ring!).
+ * Exclusive achievementOnly glows can ONLY be earned via Distance Achievements!
  */
 enum class ThrusterGlowPreset(
     val id: String,
     val cost: Int,
-    val glowHex: Int?
+    val glowHex: Int?,
+    val achievementOnly: Boolean = false,
+    val requiredDistanceMeters: Int = 0
 ) {
     STOCK("stock", 0, null),
     ICE_CYAN("ice_cyan", 0, 0xFF38BDF8.toInt()),
     SOLAR_AMBER("solar_amber", 60, 0xFFFFB703.toInt()),
     PLASMA_MAGENTA("plasma_magenta", 90, 0xFFFF3CAC.toInt()),
     EMERALD_ION("emerald_ion", 90, 0xFF10B981.toInt()),
-    CRIMSON_FLAME("crimson_flame", 120, 0xFFFF3B30.toInt());
+    CRIMSON_FLAME("crimson_flame", 120, 0xFFFF3B30.toInt()),
+    AURORA_PRISM("aurora_prism", 0, 0xFF00F5D4.toInt(), achievementOnly = true, requiredDistanceMeters = 3000);
 
     fun resolveFor(craft: HoverCraftModel): Int = glowHex ?: craft.thrusterColor
 
@@ -204,17 +214,30 @@ object MissionFactory {
 }
 
 /**
- * Eight persistent Achievements with claimable Coin rewards!
+ * Twelve persistent Achievements with Coin, Fuel, and exclusive Special Item rewards!
+ * Distance milestones unlock exclusive achievement-only 3D Paint/Glow items & Fuel Cells.
  */
-enum class AchievementId(val target: Int, val rewardCoins: Int) {
-    FIRST_FLIGHT(1, 50),
+enum class AchievementId(
+    val target: Int,
+    val rewardCoins: Int,
+    val rewardFuel: Int = 0,
+    val specialPaint: CraftPaintPreset? = null,
+    val specialGlow: ThrusterGlowPreset? = null
+) {
+    FIRST_FLIGHT(1, 50, rewardFuel = 1),
+    DISTANCE_500M(500, 100, rewardFuel = 2),
+    DISTANCE_1500M(1500, 180, rewardFuel = 2, specialPaint = CraftPaintPreset.GLACIER_CHROME),
+    DISTANCE_3000M(3000, 260, rewardFuel = 3, specialGlow = ThrusterGlowPreset.AURORA_PRISM),
+    DISTANCE_5000M(5000, 400, rewardFuel = 5, specialPaint = CraftPaintPreset.IMPERIAL_AURORA),
     SKY_ACROBAT(10, 100),
     GRAZE_MASTER(15, 100),
     GATE_GENIUS(10, 150),
-    BOSS_ESCAPER(2, 150),
-    WORLD_TRAVELER(5, 200),
+    BOSS_ESCAPER(2, 150, rewardFuel = 1),
+    WORLD_TRAVELER(5, 200, rewardFuel = 1),
     HANGAR_COLLECTOR(3, 200),
-    HIGH_ROLLER(10000, 250)
+    HIGH_ROLLER(10000, 250, rewardFuel = 2);
+
+    val hasSpecialItem: Boolean get() = specialPaint != null || specialGlow != null || rewardFuel >= 2
 }
 
 /**
@@ -343,6 +366,7 @@ data class PlayerProfile(
     val highScore: Int = 0,
     val bestDistanceMeters: Int = 0,
     val walletCoins: Int = 0,
+    val fuelCells: Int = 2,
     val totalPuzzlesSolved: Int = 0,
     val totalRunsCompleted: Int = 0,
     val totalSkyRingsPassed: Int = 0,
@@ -370,6 +394,10 @@ data class PlayerProfile(
 
     fun achievementProgress(id: AchievementId): Int = when (id) {
         AchievementId.FIRST_FLIGHT -> totalRunsCompleted
+        AchievementId.DISTANCE_500M,
+        AchievementId.DISTANCE_1500M,
+        AchievementId.DISTANCE_3000M,
+        AchievementId.DISTANCE_5000M -> bestDistanceMeters
         AchievementId.SKY_ACROBAT -> totalSkyRingsPassed
         AchievementId.GRAZE_MASTER -> totalCloseCalls
         AchievementId.GATE_GENIUS -> totalPuzzlesSolved

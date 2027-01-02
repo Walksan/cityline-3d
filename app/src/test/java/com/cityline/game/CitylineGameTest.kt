@@ -566,6 +566,14 @@ class CitylineGameTest {
             assertTrue(c.ghostToggleLabel.isNotBlank())
             assertTrue(c.dailyRouteTitle.isNotBlank())
             assertTrue(c.dailyRouteDone.isNotBlank())
+            assertTrue(c.fuelUnit.isNotBlank())
+            assertTrue(c.notEnoughFuel.isNotBlank())
+            assertTrue(c.specialRewardTag.isNotBlank())
+            assertTrue(c.powerUpShort[com.cityline.game.model.PowerUpType.FUEL_CELL]?.isNotBlank() == true)
+            assertTrue(c.achievementSpecialItems[AchievementId.DISTANCE_500M]?.isNotBlank() == true)
+            assertTrue(c.achievementSpecialItems[AchievementId.DISTANCE_1500M]?.isNotBlank() == true)
+            assertTrue(c.achievementSpecialItems[AchievementId.DISTANCE_3000M]?.isNotBlank() == true)
+            assertTrue(c.achievementSpecialItems[AchievementId.DISTANCE_5000M]?.isNotBlank() == true)
         }
     }
 
@@ -766,5 +774,71 @@ class CitylineGameTest {
         assertTrue("Expected Daily Route Challenge target distance completion", engine.dailyChallengeCompletedThisRun)
         assertEquals(spec.epochDay, engine.profile.lastDailyChallengeDay)
         assertTrue("Expected +250 daily challenge coin bounty", engine.profile.walletCoins >= coinsBefore + spec.rewardCoins)
+    }
+
+    @Test
+    fun distanceAchievementsExclusiveItemsFuelReviveAndRainFloodWork() {
+        val pz = PerspectiveProjector.PLAYER_Z
+
+        // 1. Heavy rain (RAIN_STORM) must also raise floodLevel and flood the avenue!
+        val rainEngine = GameEngine(Random(401))
+        rainEngine.startNewRun(CityId.LONDON)
+        rainEngine.startRandomEvent(RandomEventType.RAIN_STORM)
+        repeat(120) {
+            rainEngine.player.invulnerableTimer = 1.0f
+            rainEngine.update(0.02f)
+        }
+        assertTrue("Expected RAIN_STORM to raise rainIntensity", rainEngine.rainIntensity > 0.85f)
+        assertTrue("Expected RAIN_STORM to flood the avenue (floodLevel > 0.65f), got ${rainEngine.floodLevel}", rainEngine.floodLevel > 0.65f)
+
+        // 2. Reviving requires Fuel Cells (NOT coins) and escalates 1 -> 3 -> 5 per run!
+        val reviveEngine = GameEngine(Random(409))
+        reviveEngine.loadProfile(PlayerProfile(walletCoins = 9999, fuelCells = 0))
+        reviveEngine.startNewRun(CityId.ISTANBUL)
+        reviveEngine.obstacles.add(Obstacle(id = 9501L, kind = ObstacleKind.CITY_VAN, x = 0f, z = pz + 0.1f, halfWidth = 0.30f, height = 1.1f, depth = 1.4f))
+        reviveEngine.update(0.016f)
+        assertEquals(GamePhase.REVIVE_OFFER, reviveEngine.phase)
+        assertFalse("Expected revive to fail with 0 fuel even when holding 9999 coins", reviveEngine.acceptRevive())
+        assertEquals(1, reviveEngine.buildHudSnapshot().reviveCostFuel)
+        assertFalse(reviveEngine.buildHudSnapshot().canAffordRevive)
+
+        // Give 2 fuel: 1st revive costs 1 fuel (succeeds, leaves 1 fuel); 2nd revive costs 3 fuel (fails!)
+        reviveEngine.loadProfile(PlayerProfile(walletCoins = 0, fuelCells = 2))
+        assertTrue("Expected 1st revive to succeed with 1 fuel", reviveEngine.acceptRevive())
+        assertEquals(GamePhase.PLAYING, reviveEngine.phase)
+        assertEquals(1, reviveEngine.profile.fuelCells)
+
+        reviveEngine.player.invulnerableTimer = 0f
+        reviveEngine.player.shieldCount = 0
+        reviveEngine.obstacles.add(Obstacle(id = 9502L, kind = ObstacleKind.CITY_VAN, x = 0f, z = pz + 0.1f, halfWidth = 0.30f, height = 1.1f, depth = 1.4f))
+        reviveEngine.update(0.016f)
+        assertEquals(GamePhase.REVIVE_OFFER, reviveEngine.phase)
+        assertEquals(3, reviveEngine.buildHudSnapshot().reviveCostFuel)
+        assertFalse("Expected 2nd revive costing 3 fuel to fail with only 1 fuel left", reviveEngine.acceptRevive())
+
+        // 3. Distance Achievements unlock exclusive achievement-only Paint/Glow items & Fuel Cells
+        val achEngine = GameEngine(Random(419))
+        achEngine.loadProfile(PlayerProfile(walletCoins = 5000, fuelCells = 0, bestDistanceMeters = 5200))
+        // Cannot buy achievement-only items with coins before claiming achievement!
+        assertFalse(achEngine.selectOrPurchasePaint(com.cityline.game.model.CraftPaintPreset.GLACIER_CHROME))
+        assertFalse(achEngine.selectOrPurchaseThrusterGlow(com.cityline.game.model.ThrusterGlowPreset.AURORA_PRISM))
+        assertFalse(achEngine.selectOrPurchasePaint(com.cityline.game.model.CraftPaintPreset.IMPERIAL_AURORA))
+
+        assertTrue(achEngine.profile.isAchievementUnlocked(AchievementId.DISTANCE_500M))
+        assertTrue(achEngine.profile.isAchievementUnlocked(AchievementId.DISTANCE_1500M))
+        assertTrue(achEngine.profile.isAchievementUnlocked(AchievementId.DISTANCE_3000M))
+        assertTrue(achEngine.profile.isAchievementUnlocked(AchievementId.DISTANCE_5000M))
+
+        assertTrue(achEngine.claimAchievement(AchievementId.DISTANCE_1500M))
+        assertTrue(com.cityline.game.model.CraftPaintPreset.GLACIER_CHROME in achEngine.profile.unlockedPaints)
+        assertTrue(achEngine.selectOrPurchasePaint(com.cityline.game.model.CraftPaintPreset.GLACIER_CHROME))
+
+        assertTrue(achEngine.claimAchievement(AchievementId.DISTANCE_3000M))
+        assertTrue(com.cityline.game.model.ThrusterGlowPreset.AURORA_PRISM in achEngine.profile.unlockedThrusterGlows)
+        assertTrue(achEngine.selectOrPurchaseThrusterGlow(com.cityline.game.model.ThrusterGlowPreset.AURORA_PRISM))
+
+        assertTrue(achEngine.claimAchievement(AchievementId.DISTANCE_5000M))
+        assertTrue(com.cityline.game.model.CraftPaintPreset.IMPERIAL_AURORA in achEngine.profile.unlockedPaints)
+        assertEquals(10, achEngine.profile.fuelCells) // 2 + 3 + 5 fuel earned!
     }
 }

@@ -43,6 +43,7 @@ fun PowerUpBadgeIcon(
         PowerUpType.SCORE_2X -> Color(0xFF2B6CB0)
         PowerUpType.SHIELD -> Color(0xFF0096C7)
         PowerUpType.TURBO -> Color(0xFFF48C06)
+        PowerUpType.FUEL_CELL -> Color(0xFF16A34A)
     }
     Canvas(modifier = modifier) {
         val cx = size.width * 0.5f
@@ -114,6 +115,18 @@ fun PowerUpBadgeIcon(
                     lineTo(cx - r * 0.12f, cy + r * 0.56f)
                     lineTo(cx + r * 0.36f, cy - r * 0.06f)
                     lineTo(cx - r * 0.04f, cy - r * 0.06f)
+                    close()
+                }
+                drawPath(p, color = fg)
+            }
+            PowerUpType.FUEL_CELL -> {
+                // Fuel canister droplet glyph
+                val p = Path().apply {
+                    moveTo(cx, cy - r * 0.56f)
+                    lineTo(cx + r * 0.38f, cy + r * 0.12f)
+                    lineTo(cx + r * 0.26f, cy + r * 0.48f)
+                    lineTo(cx - r * 0.26f, cy + r * 0.48f)
+                    lineTo(cx - r * 0.38f, cy + r * 0.12f)
                     close()
                 }
                 drawPath(p, color = fg)

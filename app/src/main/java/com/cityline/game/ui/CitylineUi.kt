@@ -375,15 +375,16 @@ private fun TitleScreenOverlay(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 CoinPill(amount = profile.walletCoins)
+                FuelPill(amount = profile.fuelCells, unit = copy.fuelUnit)
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(10.dp))
                         .background(CoralAction)
-                        .padding(horizontal = 9.dp, vertical = 6.dp)
+                        .padding(horizontal = 8.dp, vertical = 6.dp)
                 ) {
-                    Text("×${profile.baseMultiplier}", color = Color.White, fontWeight = FontWeight.Black, fontSize = 12.sp)
+                    Text("×${profile.baseMultiplier}", color = Color.White, fontWeight = FontWeight.Black, fontSize = 11.sp)
                 }
             }
 
@@ -772,7 +773,10 @@ private fun InGameHud(
                             Text("×${hud.effectiveMultiplier}", color = InkNavy, fontWeight = FontWeight.Black, fontSize = 11.sp)
                         }
                     }
-                    CoinPill(amount = hud.runCoins)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        CoinPill(amount = hud.runCoins)
+                        FuelPill(amount = hud.fuelCells, unit = copy.fuelUnit)
+                    }
                     if (hud.ghostActive) {
                         val ahead = hud.ghostDeltaMeters >= 0
                         val sign = if (ahead) "+" else ""
@@ -1532,7 +1536,7 @@ private fun HangarModal(
                     // Hull Paint Swatch Strip
                     val paintOwned = previewPaint in profile.unlockedPaints
                     val paintEquipped = profile.selectedPaint == previewPaint
-                    val canBuyPaint = !paintOwned && profile.walletCoins >= previewPaint.cost
+                    val canBuyPaint = !paintOwned && !previewPaint.achievementOnly && profile.walletCoins >= previewPaint.cost
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1551,17 +1555,20 @@ private fun HangarModal(
                                 label = when {
                                     paintEquipped -> copy.equipped
                                     paintOwned -> copy.equip
+                                    previewPaint.achievementOnly -> "${previewPaint.requiredDistanceMeters}m"
                                     else -> "${previewPaint.cost}"
                                 },
                                 bgColor = when {
                                     paintEquipped -> SignalAmber
                                     paintOwned -> InkNavy
+                                    previewPaint.achievementOnly -> PortalViolet
                                     canBuyPaint -> EmeraldOk
                                     else -> Color(0xFFC5BAA8)
                                 },
                                 lipColor = when {
                                     paintEquipped -> SignalAmberDark
                                     paintOwned -> Color(0xFF0E1722)
+                                    previewPaint.achievementOnly -> Color(0xFF4C1D95)
                                     canBuyPaint -> EmeraldOkDark
                                     else -> Color(0xFFA69B89)
                                 },
@@ -1589,6 +1596,7 @@ private fun HangarModal(
                                             color = when {
                                                 isSel -> InkNavy
                                                 isEq -> EmeraldOk
+                                                paint.achievementOnly -> PortalViolet
                                                 else -> Color(0x6616263A)
                                             },
                                             shape = CircleShape
@@ -1601,7 +1609,7 @@ private fun HangarModal(
                                 ) {
                                     if (paint !in profile.unlockedPaints) {
                                         Text(
-                                            text = "${paint.cost}",
+                                            text = if (paint.achievementOnly) "${paint.requiredDistanceMeters / 1000}k" else "${paint.cost}",
                                             color = InkNavy,
                                             fontWeight = FontWeight.Black,
                                             fontSize = 8.sp
@@ -1615,7 +1623,7 @@ private fun HangarModal(
                     // Thruster & Repulsor Glow Swatch Strip
                     val glowOwned = previewGlow in profile.unlockedThrusterGlows
                     val glowEquipped = profile.selectedThrusterGlow == previewGlow
-                    val canBuyGlow = !glowOwned && profile.walletCoins >= previewGlow.cost
+                    val canBuyGlow = !glowOwned && !previewGlow.achievementOnly && profile.walletCoins >= previewGlow.cost
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1634,17 +1642,20 @@ private fun HangarModal(
                                 label = when {
                                     glowEquipped -> copy.equipped
                                     glowOwned -> copy.equip
+                                    previewGlow.achievementOnly -> "${previewGlow.requiredDistanceMeters}m"
                                     else -> "${previewGlow.cost}"
                                 },
                                 bgColor = when {
                                     glowEquipped -> SignalAmber
                                     glowOwned -> InkNavy
+                                    previewGlow.achievementOnly -> PortalViolet
                                     canBuyGlow -> EmeraldOk
                                     else -> Color(0xFFC5BAA8)
                                 },
                                 lipColor = when {
                                     glowEquipped -> SignalAmberDark
                                     glowOwned -> Color(0xFF0E1722)
+                                    previewGlow.achievementOnly -> Color(0xFF4C1D95)
                                     canBuyGlow -> EmeraldOkDark
                                     else -> Color(0xFFA69B89)
                                 },
@@ -1670,7 +1681,7 @@ private fun HangarModal(
                                         .background(InkNavy)
                                         .border(
                                             width = if (isSel) 3.dp else if (isEq) 2.dp else 1.5.dp,
-                                            color = if (isSel) SignalAmber else swatchColor,
+                                            color = if (isSel) SignalAmber else if (glow.achievementOnly && glow !in profile.unlockedThrusterGlows) PortalViolet else swatchColor,
                                             shape = CircleShape
                                         )
                                         .clickable {
@@ -1780,7 +1791,10 @@ private fun TrophiesModal(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(copy.trophies, color = Color.White, fontWeight = FontWeight.Black, fontSize = 18.sp, letterSpacing = 1.5.sp)
-                CoinPill(amount = profile.walletCoins)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    FuelPill(amount = profile.fuelCells, unit = copy.fuelUnit)
+                    CoinPill(amount = profile.walletCoins)
+                }
             }
 
             Row(
@@ -1822,6 +1836,7 @@ private fun TrophiesModal(
                         val claimed = ach in profile.claimedAchievements
                         val canClaim = unlocked && !claimed
                         val frac = (prog.toFloat() / ach.target.coerceAtLeast(1)).coerceIn(0f, 1f)
+                        val specialItemLabel = copy.achievementSpecialItems[ach]
 
                         Row(
                             modifier = Modifier
@@ -1829,8 +1844,8 @@ private fun TrophiesModal(
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(if (claimed) Color(0xFFD9F3E7) else PaperSurface)
                                 .border(
-                                    width = if (canClaim) 2.dp else 0.dp,
-                                    color = if (canClaim) EmeraldOk else Color.Transparent,
+                                    width = if (canClaim) 2.dp else if (specialItemLabel != null) 1.dp else 0.dp,
+                                    color = if (canClaim) EmeraldOk else if (specialItemLabel != null) PortalViolet.copy(alpha = 0.45f) else Color.Transparent,
                                     shape = RoundedCornerShape(14.dp)
                                 )
                                 .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -1840,7 +1855,7 @@ private fun TrophiesModal(
                             Column(modifier = Modifier.weight(1f)) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
                                     Text(
                                         text = copy.achievementNames[ach].orEmpty(),
@@ -1855,6 +1870,32 @@ private fun TrophiesModal(
                                             .padding(horizontal = 5.dp, vertical = 1.dp)
                                     ) {
                                         Text("+${ach.rewardCoins}", color = SignalAmber, fontWeight = FontWeight.Black, fontSize = 9.sp)
+                                    }
+                                    if (ach.rewardFuel > 0) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(EmeraldOk)
+                                                .padding(horizontal = 5.dp, vertical = 1.dp)
+                                        ) {
+                                            Text("+${ach.rewardFuel} ${copy.fuelUnit}", color = Color.White, fontWeight = FontWeight.Black, fontSize = 8.sp)
+                                        }
+                                    }
+                                }
+                                if (specialItemLabel != null) {
+                                    Spacer(Modifier.height(3.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(PortalViolet)
+                                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    ) {
+                                        Text(
+                                            text = "${copy.specialRewardTag}: $specialItemLabel",
+                                            color = Color.White,
+                                            fontWeight = FontWeight.Black,
+                                            fontSize = 9.sp
+                                        )
                                     }
                                 }
                                 Spacer(Modifier.height(2.dp))
@@ -3005,17 +3046,24 @@ private fun ReviveModal(hud: HudSnapshot, copy: LocalizedText, onAccept: () -> U
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(copy.reviveTitle, color = InkNavy, fontWeight = FontWeight.Black, fontSize = 24.sp)
+            Spacer(Modifier.height(8.dp))
+            FuelPill(amount = hud.fuelCells, unit = copy.fuelUnit)
             Spacer(Modifier.height(10.dp))
             Box(Modifier.fillMaxWidth().height(8.dp).clip(CircleShape).background(PaperSurface)) {
                 Box(Modifier.fillMaxWidth((hud.reviveCountdownSec / 5f).coerceIn(0f, 1f)).height(8.dp).clip(CircleShape).background(CoralAction))
             }
             Spacer(Modifier.height(18.dp))
+            val btnLabel = if (hud.canAffordRevive) {
+                "${copy.reviveAction}  ·  ${hud.reviveCostFuel} ${copy.fuelUnit}"
+            } else {
+                "${copy.notEnoughFuel}  (${hud.reviveCostFuel} ${copy.fuelUnit})"
+            }
             TactileButton(
-                label = "${copy.reviveAction}  ·  ${hud.reviveCostCoins}",
+                label = btnLabel,
                 bgColor = if (hud.canAffordRevive) EmeraldOk else Color(0xFFBDC3C7),
                 lipColor = if (hud.canAffordRevive) EmeraldOkDark else Color(0xFF95A5A6),
                 textColor = Color.White,
-                fontSize = 16,
+                fontSize = 15,
                 enabled = hud.canAffordRevive,
                 onClick = onAccept,
                 modifier = Modifier.fillMaxWidth().height(54.dp)
@@ -3023,6 +3071,27 @@ private fun ReviveModal(hud: HudSnapshot, copy: LocalizedText, onAccept: () -> U
             Spacer(Modifier.height(10.dp))
             TactileButton(copy.reviveSkip, PaperSurface, Color(0xFFC9BEA8), InkNavy, onDecline, Modifier.fillMaxWidth().height(46.dp))
         }
+    }
+}
+
+@Composable
+private fun FuelPill(amount: Int, unit: String) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color(0xFF14532D))
+            .border(1.dp, Color(0xFF4ADE80), RoundedCornerShape(10.dp))
+            .padding(horizontal = 8.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        PowerUpBadgeIcon(PowerUpType.FUEL_CELL, Modifier.size(14.dp))
+        Text(
+            text = "$amount $unit",
+            color = Color(0xFFDCFCE7),
+            fontWeight = FontWeight.Black,
+            fontSize = 10.sp
+        )
     }
 }
 

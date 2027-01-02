@@ -36,6 +36,7 @@ object ProfileCodec {
         obj.put("high_score", profile.highScore)
         obj.put("best_distance", profile.bestDistanceMeters)
         obj.put("wallet_coins", profile.walletCoins)
+        obj.put("fuel_cells", profile.fuelCells)
         obj.put("total_puzzles", profile.totalPuzzlesSolved)
         obj.put("total_runs", profile.totalRunsCompleted)
         obj.put("total_rings", profile.totalSkyRingsPassed)
@@ -177,6 +178,7 @@ object ProfileCodec {
             highScore = obj.optInt("high_score", 0).coerceAtLeast(0),
             bestDistanceMeters = obj.optInt("best_distance", 0).coerceAtLeast(0),
             walletCoins = obj.optInt("wallet_coins", 0).coerceAtLeast(0),
+            fuelCells = obj.optInt("fuel_cells", 2).coerceAtLeast(0),
             totalPuzzlesSolved = obj.optInt("total_puzzles", 0).coerceAtLeast(0),
             totalRunsCompleted = obj.optInt("total_runs", 0).coerceAtLeast(0),
             totalSkyRingsPassed = obj.optInt("total_rings", 0).coerceAtLeast(0),
@@ -254,6 +256,7 @@ object ProfileCodec {
             highScore = mergedBestScore,
             bestDistanceMeters = mergedBestDist,
             walletCoins = maxOf(primary.walletCoins, backup.walletCoins),
+            fuelCells = maxOf(primary.fuelCells, backup.fuelCells),
             totalPuzzlesSolved = maxOf(primary.totalPuzzlesSolved, backup.totalPuzzlesSolved),
             totalRunsCompleted = maxOf(primary.totalRunsCompleted, backup.totalRunsCompleted),
             totalSkyRingsPassed = maxOf(primary.totalSkyRingsPassed, backup.totalSkyRingsPassed),
@@ -440,6 +443,7 @@ class GameStorage(context: Context) {
             highScore = prefs.getInt("high_score", 0),
             bestDistanceMeters = prefs.getInt("best_distance", 0),
             walletCoins = prefs.getInt("wallet_coins", 0),
+            fuelCells = prefs.getInt("fuel_cells", 2).coerceAtLeast(0),
             totalPuzzlesSolved = prefs.getInt("total_puzzles", 0),
             totalRunsCompleted = prefs.getInt("total_runs", 0),
             totalSkyRingsPassed = prefs.getInt("total_rings", 0),
@@ -470,6 +474,7 @@ class GameStorage(context: Context) {
             .putInt("high_score", profile.highScore)
             .putInt("best_distance", profile.bestDistanceMeters)
             .putInt("wallet_coins", profile.walletCoins)
+            .putInt("fuel_cells", profile.fuelCells)
             .putInt("total_puzzles", profile.totalPuzzlesSolved)
             .putInt("total_runs", profile.totalRunsCompleted)
             .putInt("total_rings", profile.totalSkyRingsPassed)
